@@ -1,9 +1,9 @@
 VERSION := $(shell cat VERSION)
 CC ?= cc
-CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic -Iinclude -Iinclude/benc -Isrc
+CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic -Iinclude -Iinclude/benc -Isrc -Iinclude
 AR ?= ar
 
-VENDOR = ../vendor/kyber
+VENDOR = vendor/kyber
 
 SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
        $(VENDOR)/kem.c $(VENDOR)/indcpa.c $(VENDOR)/polyvec.c $(VENDOR)/poly.c \
