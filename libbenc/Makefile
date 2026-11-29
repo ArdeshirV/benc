@@ -4,7 +4,7 @@ CC ?= cc
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 AR ?= ar
 
-# Toolchain selection
+# Toolchain selection per target
 ifeq ($(TARGET),linux-x86)
     CC := i686-linux-gnu-gcc
     CFLAGS += -m32
@@ -18,11 +18,11 @@ endif
 ifeq ($(TARGET),linux-arm64)
     CC := aarch64-linux-gnu-gcc
 endif
-ifeq ($(TARGET),termux-arm64)
-    CC := aarch64-linux-android21-clang
-endif
 ifeq ($(TARGET),termux-arm)
     CC := armv7a-linux-androideabi21-clang
+endif
+ifeq ($(TARGET),termux-arm64)
+    CC := aarch64-linux-android21-clang
 endif
 ifeq ($(TARGET),termux-amd64)
     CC := x86_64-linux-android21-clang
@@ -89,7 +89,16 @@ $(LIBRARY): $(OBJS)
 
 all: $(LIBRARY)
 
+# Named targets
+linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 android-arm android-arm64 android-amd64:
+	$(MAKE) TARGET=$@
+
+macos-universal:
+	$(MAKE) TARGET=macos-arm64
+	$(MAKE) TARGET=macos-amd64
+	lipo -create dist/macos-arm64/libbenc.a dist/macos-amd64/libbenc.a -output dist/macos-universal/libbenc.a 2>/dev/null || true
+
 clean:
 	rm -rf build dist
 
-.PHONY: all clean
+.PHONY: all clean linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64
