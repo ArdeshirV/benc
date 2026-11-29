@@ -3,6 +3,55 @@ CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 WLIBS ?=
 TARGET ?= native
 
+# Toolchain selection for cross-compilation
+ifeq ($(TARGET),linux-x86)
+    CC := i686-linux-gnu-gcc
+endif
+ifeq ($(TARGET),linux-arm)
+    CC := arm-linux-gnueabihf-gcc
+endif
+ifeq ($(TARGET),linux-arm64)
+    CC := aarch64-linux-gnu-gcc
+endif
+ifeq ($(TARGET),termux-arm64)
+    CC := aarch64-linux-android21-clang
+endif
+ifeq ($(TARGET),termux-arm)
+    CC := armv7a-linux-androideabi21-clang
+endif
+ifeq ($(TARGET),termux-amd64)
+    CC := x86_64-linux-android21-clang
+endif
+ifeq ($(TARGET),windows-x86)
+    CC := i686-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-amd64)
+    CC := x86_64-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm)
+    CC := armv7-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm64)
+    CC := aarch64-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),macos-arm64)
+    CC := clang
+    CFLAGS += --target=arm64-apple-macos11
+endif
+ifeq ($(TARGET),macos-amd64)
+    CC := clang
+    CFLAGS += --target=x86_64-apple-macos11
+endif
+ifeq ($(TARGET),android-arm)
+    CC := armv7a-linux-androideabi21-clang
+endif
+ifeq ($(TARGET),android-arm64)
+    CC := aarch64-linux-android21-clang
+endif
+ifeq ($(TARGET),android-amd64)
+    CC := x86_64-linux-android21-clang
+endif
+
 LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
 BUILD := build/$(TARGET)
 BENC := $(BUILD)/benc
