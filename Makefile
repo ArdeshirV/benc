@@ -1,5 +1,6 @@
 CC ?= cc
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
+WLIBS ?=
 TARGET ?= native
 
 LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
@@ -17,7 +18,7 @@ $(LIBBENC):
 
 $(BUILD)/benc $(BUILD)/benc.exe: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c -Llibbenc/dist/$(TARGET) -lbenc
+	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
 
 clean:
 	$(MAKE) -C libbenc TARGET=$(TARGET) clean
