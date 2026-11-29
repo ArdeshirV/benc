@@ -434,13 +434,13 @@ int benc_tar_extract(const char *src, const char *dest,
             /* reject any component that is ".." or empty */
             {
                 char tmp[BC_TAR_NAME_MAX];
-                char *tok;
+                char *tok, *saveptr = NULL;
                 snprintf(tmp, sizeof tmp, "%s", name);
-                tok = strtok(tmp, "/");
+                tok = strtok_r(tmp, "/", &saveptr);
                 while (tok) {
                     if (tok[0] == '\0' || (tok[0]=='.' && tok[1]=='.' && tok[2]=='\0'))
                         return -1;
-                    tok = strtok(NULL, "/");
+                    tok = strtok_r(NULL, "/", &saveptr);
                 }
             }
         }
