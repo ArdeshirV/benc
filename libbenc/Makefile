@@ -40,12 +40,10 @@ ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),macos-arm64)
-    CC := clang
-    CFLAGS += --target=arm64-apple-macos11
+    CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/arm64-apple-darwin24.1-clang
 endif
 ifeq ($(TARGET),macos-amd64)
-    CC := clang
-    CFLAGS += --target=x86_64-apple-macos11
+    CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/x86_64-apple-darwin24.1-clang
 endif
 ifeq ($(TARGET),macos-universal)
     # handled by lipo

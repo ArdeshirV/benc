@@ -35,12 +35,10 @@ ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),macos-arm64)
-    CC := clang
-    CFLAGS += --target=arm64-apple-macos11
+    CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/arm64-apple-darwin24.1-clang
 endif
 ifeq ($(TARGET),macos-amd64)
-    CC := clang
-    CFLAGS += --target=x86_64-apple-macos11
+    CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/x86_64-apple-darwin24.1-clang
 endif
 ifeq ($(TARGET),android-arm)
     CC := armv7a-linux-androideabi21-clang
@@ -110,5 +108,11 @@ linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64
 native-optimized:
 	$(MAKE) -C libbenc TARGET=native CFLAGS="-O3 -march=native -std=c99 -Wall -Wextra -Wpedantic"
 	$(CC) -O3 -march=native -std=c99 -Wall -Wextra -Wpedantic -Ilibbenc/include -o benc cli/src/main.c -Llibbenc/dist/native -lbenc
+
+macos-universal:
+	$(MAKE) macos-arm64
+	$(MAKE) macos-amd64
+	/home/asohishn/Documents/Apps/Apple/osxcross/target/bin/x86_64-apple-darwin24.1-lipo -create build/macos-arm64/benc build/macos-amd64/benc -output build/macos-universal/benc
+	@echo "Universal binary created"
 
 .PHONY: all clean test native-optimized linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64
