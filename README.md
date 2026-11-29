@@ -830,3 +830,13 @@ tests/data/          compatibility fixtures (version 2 and 3 lineage)
 MIT License. See [`LICENSE`](LICENSE) for details.
 
 <div align="center"><sub>Made with love and a stubborn refusal to link an external library.</sub></div>
+
+## Please Donate!
+
+We truly appreciate and thank you for any donation you can give to our project.
+
+![Ethereum donation QR code](assets/ethereum-donation.png)
+
+Ethereum `0x6E6465394D14975956cd1BD37ab4E35F2C60300E`
+
+Copyright&copy; 2026 [ArdeshirV](mailto:ArdeshirV@protonmail.com), Licensed under GPL<sup>v3+</sup>
