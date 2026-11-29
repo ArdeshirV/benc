@@ -6,12 +6,17 @@ LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
 BUILD := build/$(TARGET)
 BENC := $(BUILD)/benc
 
+# Windows executable extension
+ifeq ($(filter windows-%,$(TARGET)),windows-%)
+    BENC := $(BUILD)/benc.exe
+endif
+
 all: $(BENC)
 
 $(LIBBENC):
 	$(MAKE) -C libbenc TARGET=$(TARGET)
 
-$(BUILD)/benc: $(LIBBENC) cli/src/main.c
+$(BUILD)/benc $(BUILD)/benc.exe: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c -Llibbenc/dist/$(TARGET) -lbenc
 
