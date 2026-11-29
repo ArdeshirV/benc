@@ -102,7 +102,7 @@ test: $(BENC)
 	sh tests/run_tests.sh $(BENC)
 
 # Named platform targets
-linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64:
+linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 android-arm android-arm64 android-amd64:
 	$(MAKE) TARGET=$@
 
 native-optimized:
@@ -116,10 +116,10 @@ macos-universal:
 	/home/asohishn/Documents/Apps/Apple/osxcross/target/bin/x86_64-apple-darwin24.1-lipo -create build/macos-arm64/benc build/macos-amd64/benc -output build/macos-universal/benc
 	@echo "Universal binary created"
 
-.PHONY: all clean test native-optimized linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64
+.PHONY: all clean test native-optimized linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 android-arm android-arm64 android-amd64
 
 all-platforms:
-	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64; do \
+	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 android-arm android-arm64 android-amd64; do \
 		printf '  %-16s ' "$$p"; \
 		if $(MAKE) --no-print-directory $$p >/dev/null 2>&1; then echo "built"; \
 		else echo "skipped (toolchain not available)"; fi; \
