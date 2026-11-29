@@ -1,10 +1,72 @@
-# libbenc - self-contained library
+# libbenc - standalone library
 VERSION := $(shell cat VERSION)
 CC ?= cc
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 AR ?= ar
-PLATFORM ?= native
-BUILD := build/$(PLATFORM)
+TARGET ?= native
+
+# Platform toolchain mapping
+ifeq ($(TARGET),linux-x86)
+    CC := i686-linux-gnu-gcc
+    CFLAGS += -m32
+endif
+ifeq ($(TARGET),linux-amd64)
+    CC := x86_64-linux-gnu-gcc
+endif
+ifeq ($(TARGET),linux-arm)
+    CC := arm-linux-gnueabihf-gcc
+endif
+ifeq ($(TARGET),linux-arm64)
+    CC := aarch64-linux-gnu-gcc
+endif
+ifeq ($(TARGET),termux-arm64)
+    CC := aarch64-linux-android21-clang
+endif
+ifeq ($(TARGET),termux-arm)
+    CC := armv7a-linux-androideabi21-clang
+endif
+ifeq ($(TARGET),termux-amd64)
+    CC := x86_64-linux-android21-clang
+endif
+ifeq ($(TARGET),windows-x86)
+    CC := i686-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-amd64)
+    CC := x86_64-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm)
+    CC := armv7-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm64)
+    CC := aarch64-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),macos-arm64)
+    CC := clang
+    CFLAGS += --target=arm64-apple-macos11
+endif
+ifeq ($(TARGET),macos-amd64)
+    CC := clang
+    CFLAGS += --target=x86_64-apple-macos11
+endif
+ifeq ($(TARGET),macos-universal)
+    # handled specially below
+endif
+ifeq ($(TARGET),android-arm)
+    CC := armv7a-linux-androideabi21-clang
+endif
+ifeq ($(TARGET),android-arm64)
+    CC := aarch64-linux-android21-clang
+endif
+ifeq ($(TARGET),android-amd64)
+    CC := x86_64-linux-android21-clang
+endif
+ifeq ($(TARGET),native)
+    CC ?= cc
+endif
+
+BUILD_DIR := build/$(TARGET)
+DIST_DIR := dist/$(TARGET)
+
 VENDOR = vendor/kyber
 
 SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
@@ -12,29 +74,23 @@ SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
        $(VENDOR)/ntt.c $(VENDOR)/reduce.c $(VENDOR)/cbd.c $(VENDOR)/verify.c \
        $(VENDOR)/fips202.c $(VENDOR)/symmetric-shake.c $(VENDOR)/randombytes.c
 
-OBJS = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
+OBJS = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
 
 INCLUDES = -Iinclude -Iinclude/benc -Isrc
 
-all: library
+LIBRARY := $(DIST_DIR)/libbenc.a
 
-$(BUILD)/%.o: %.c
+$(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
 
-libbenc.a: $(OBJS)
-	ar rcs $@ $(OBJS)
+$(LIBRARY): $(OBJS)
+	@mkdir -p $(DIST_DIR)
+	$(AR) rcs $@ $(OBJS)
 
-library: libbenc.a
-	@mkdir -p dist/libbenc/include/benc dist/libbenc/lib
-	@cp include/benc/*.h dist/libbenc/include/benc/
-	@cp libbenc.a dist/libbenc/lib/
-	@echo "Library built: dist/libbenc"
+all: $(LIBRARY)
 
 clean:
-	rm -rf build dist *.a src/*.o vendor/kyber/*.o
+	rm -rf build dist
 
-test:
-	@echo "Library tests not yet implemented"
-
-.PHONY: all library clean test
+.PHONY: all clean

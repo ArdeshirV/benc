@@ -1,43 +1,25 @@
 CC ?= cc
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
+TARGET ?= native
 
-# Platform -> (CC, ARCH)
-# Native build
-all: benc
+LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
+BUILD := build/$(TARGET)
+BENC := $(BUILD)/benc
 
-libbenc/libbenc.a:
-	$(MAKE) -C libbenc PLATFORM=native
+all: $(BENC)
 
-benc: libbenc/libbenc.a
-	$(CC) $(CFLAGS) -Ilibbenc/include -o benc cli/src/main.c -Llibbenc -lbenc
+$(LIBBENC):
+	$(MAKE) -C libbenc TARGET=$(TARGET)
+
+$(BUILD)/benc: $(LIBBENC) cli/src/main.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c -Llibbenc/dist/$(TARGET) -lbenc
 
 clean:
-	$(MAKE) -C libbenc clean
-	rm -f benc
+	$(MAKE) -C libbenc TARGET=$(TARGET) clean
+	rm -rf build
 
-test: benc
-	sh tests/run_tests.sh ./benc
+test: $(BENC)
+	sh tests/run_tests.sh $(BENC)
 
-native-optimized:
-	$(MAKE) -C libbenc PLATFORM=native CFLAGS="-O3 -march=native -std=c99 -Wall -Wextra -Wpedantic"
-	$(CC) -O3 -march=native -std=c99 -Wall -Wextra -Wpedantic -Ilibbenc/include -o benc cli/src/main.c -Llibbenc -lbenc
-
-# Cross-platform targets: build libbenc for that platform, then link benc
-define PLATFORM_TARGET
-$1:
-	$$(MAKE) -C libbenc PLATFORM=$1
-	$$(CC) $$(CFLAGS) -Ilibbenc/include -o build/$1/benc cli/src/main.c -Llibbenc/build/$1 -lbenc 2>/dev/null || echo "skipped (toolchain not available)"
-endef
-
-PLATFORMS = linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm64 termux-arm termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal
-
-$(foreach p,$(PLATFORMS),$(eval $(call PLATFORM_TARGET,$(p))))
-
-all-platforms:
-	@for p in $(PLATFORMS); do \
-		echo "Building $$p..."; \
-		$(MAKE) $$p 2>&1 | tail -1; \
-	done
-	@echo "Done."
-
-.PHONY: all clean test native-optimized all-platforms
+.PHONY: all clean test
