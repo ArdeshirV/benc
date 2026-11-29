@@ -1,8 +1,10 @@
+# libbenc - self-contained library
 VERSION := $(shell cat VERSION)
 CC ?= cc
-CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic -Iinclude -Iinclude/benc -Isrc -Iinclude
+CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 AR ?= ar
-
+PLATFORM ?= native
+BUILD := build/$(PLATFORM)
 VENDOR = vendor/kyber
 
 SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
@@ -10,27 +12,29 @@ SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
        $(VENDOR)/ntt.c $(VENDOR)/reduce.c $(VENDOR)/cbd.c $(VENDOR)/verify.c \
        $(VENDOR)/fips202.c $(VENDOR)/symmetric-shake.c $(VENDOR)/randombytes.c
 
-all: libbenc.a
+OBJS = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
 
-libbenc.a: $(SRCS)
-	$(CC) $(CFLAGS) -c src/benc.c -o src/benc.o
-	$(CC) $(CFLAGS) -c src/benc_codecs.c -o src/benc_codecs.o
-	$(CC) $(CFLAGS) -c src/benc_tar.c -o src/benc_tar.o
-	$(CC) $(CFLAGS) -c src/benc_kem.c -o src/benc_kem.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/kem.c -o $(VENDOR)/kem.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/indcpa.c -o $(VENDOR)/indcpa.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/polyvec.c -o $(VENDOR)/polyvec.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/poly.c -o $(VENDOR)/poly.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/ntt.c -o $(VENDOR)/ntt.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/reduce.c -o $(VENDOR)/reduce.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/cbd.c -o $(VENDOR)/cbd.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/verify.c -o $(VENDOR)/verify.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/fips202.c -o $(VENDOR)/fips202.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/symmetric-shake.c -o $(VENDOR)/symmetric-shake.o
-	$(CC) $(CFLAGS) -c $(VENDOR)/randombytes.c -o $(VENDOR)/randombytes.o
-	ar rcs $@ src/benc.o src/benc_codecs.o src/benc_tar.o src/benc_kem.o $(VENDOR)/kem.o $(VENDOR)/indcpa.o $(VENDOR)/polyvec.o $(VENDOR)/poly.o $(VENDOR)/ntt.o $(VENDOR)/reduce.o $(VENDOR)/cbd.o $(VENDOR)/verify.o $(VENDOR)/fips202.o $(VENDOR)/symmetric-shake.o $(VENDOR)/randombytes.o
+INCLUDES = -Iinclude -Iinclude/benc -Isrc
+
+all: library
+
+$(BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+libbenc.a: $(OBJS)
+	ar rcs $@ $(OBJS)
+
+library: libbenc.a
+	@mkdir -p dist/libbenc/include/benc dist/libbenc/lib
+	@cp include/benc/*.h dist/libbenc/include/benc/
+	@cp libbenc.a dist/libbenc/lib/
+	@echo "Library built: dist/libbenc"
 
 clean:
-	rm -f src/*.o $(VENDOR)/*.o libbenc.a
+	rm -rf build dist *.a src/*.o vendor/kyber/*.o
 
-.PHONY: all clean
+test:
+	@echo "Library tests not yet implemented"
+
+.PHONY: all library clean test
