@@ -11,6 +11,33 @@ ifeq ($(filter windows-%,$(TARGET)),windows-%)
     BENC := $(BUILD)/benc.exe
 endif
 
+# Windows system libs
+ifneq ($(filter windows-%,$(TARGET)),)
+    WLIBS := -lmingw32 -lmingwex -lmsvcrt -lkernel32 -Wl,--image-base,0x400000
+    CC := x86_64-w64-mingw32-gcc
+else
+    WLIBS :=
+endif
+ifeq ($(TARGET),windows-x86)
+    CC := i686-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm)
+    CC := armv7-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm64)
+    CC := aarch64-w64-mingw32-gcc
+endif
+
+ifeq ($(TARGET),windows-x86)
+    CC := i686-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm)
+    CC := armv7-w64-mingw32-gcc
+endif
+ifeq ($(TARGET),windows-arm64)
+    CC := aarch64-w64-mingw32-gcc
+endif
+
 all: $(BENC)
 
 $(LIBBENC):
@@ -18,7 +45,7 @@ $(LIBBENC):
 
 $(BUILD)/benc $(BUILD)/benc.exe: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
+	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c   -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
 
 clean:
 	$(MAKE) -C libbenc TARGET=$(TARGET) clean
