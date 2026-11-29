@@ -1,11 +1,10 @@
-# libbenc - standalone library
 VERSION := $(shell cat VERSION)
+TARGET ?= native
 CC ?= cc
 CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 AR ?= ar
-TARGET ?= native
 
-# Platform toolchain mapping
+# Toolchain selection
 ifeq ($(TARGET),linux-x86)
     CC := i686-linux-gnu-gcc
     CFLAGS += -m32
@@ -49,7 +48,7 @@ ifeq ($(TARGET),macos-amd64)
     CFLAGS += --target=x86_64-apple-macos11
 endif
 ifeq ($(TARGET),macos-universal)
-    # handled specially below
+    # handled by lipo
 endif
 ifeq ($(TARGET),android-arm)
     CC := armv7a-linux-androideabi21-clang
