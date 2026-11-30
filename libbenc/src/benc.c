@@ -3056,9 +3056,29 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
             if (kem) benc_kem_free(kem);
             return failc(RC_INPUT, "cannot open KEM public key");
         }
-        nread = fread(pk, 1, sizeof pk, kf);
+        /* detect text (base64) vs binary key */
+        fseek(kf, 0, SEEK_END);
+        long ksize = ftell(kf);
+        fseek(kf, 0, SEEK_SET);
+        if (ksize == (long)sizeof pk) {
+            nread = fread(pk, 1, sizeof pk, kf);
+            pklen = nread;
+        } else {
+            /* text: read all, base64 decode */
+            char *buf = malloc(ksize + 1);
+            fread(buf, 1, ksize, kf);
+            buf[ksize] = '\0';
+            /* strip trailing whitespace/newlines */
+            while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
+                buf[--ksize] = '\0';
+            size_t n;
+            if (b64_decode_buf(buf, pk, sizeof pk, &n) == 0 && n == sizeof pk)
+                pklen = n;
+            else
+                pklen = 0;
+            free(buf);
+        }
         fclose(kf);
-        pklen = nread;
         h.kem_alg = 1;
         memcpy(h.kem_pub_key, pk, pklen);
         h.kem_pub_key_len = pklen;
@@ -3273,7 +3293,9 @@ static int verify_bin(FILE *in, const char *canon, size_t clen,
     progress_begin(&pg, "Verifying", body_bytes, 1);
     while (remaining > 0) {
         size_t n = (size_t)(remaining > BENC_CHUNK ? BENC_CHUNK : remaining);
-        if (fread(buf, 1, n, in) != n) {
+        size_t got = fread(buf, 1, n, in);
+        if (got != n) {
+
             progress_finish(&pg);
             return failc(RC_FORMAT, "file is truncated");
         }
@@ -3649,6 +3671,7 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
     hdr_end = (uint64_t)benc_ftell(in);
     if (stream_size(in, &fsize) != 0 || fsize < hdr_end)
         fsize = hdr_end;
+
     if (header_canonical(&h, canon, sizeof canon)) {
         fail("internal error building header");
         goto done;
@@ -3666,9 +3689,27 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
             if (kem) benc_kem_free(kem);
             return failc(RC_INPUT, "cannot open KEM secret key");
         }
-        nread = fread(sk, 1, sizeof sk, kf);
+        fseek(kf, 0, SEEK_END);
+        long ksize = ftell(kf);
+        fseek(kf, 0, SEEK_SET);
+        if (ksize == (long)sizeof sk) {
+            nread = fread(sk, 1, sizeof sk, kf);
+            sklen = nread;
+        } else {
+            char *buf = malloc(ksize + 1);
+            fread(buf, 1, ksize, kf);
+            buf[fsize] = '\0';
+            while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
+                buf[--ksize] = '\0';
+            size_t n;
+            if (b64_decode_buf(buf, sk, sizeof sk, &n) == 0 && n == sizeof sk)
+                sklen = n;
+            else
+                sklen = 0;
+            free(buf);
+        }
         fclose(kf);
-        sklen = nread;
+
         if (benc_kem_decapsulate(kem, ss, &sslen, h.kem_ct, h.kem_ct_len, sk, sklen)) {
             benc_kem_free(kem);
             return failc(RC_AUTH, "wrong key, or the file has been modified");
@@ -3676,6 +3717,7 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
         memcpy(g_kem_ss, ss, sslen);
         g_kem_ss_len = sslen;
         benc_kem_free(kem);
+
         if (h.mode == 2) {
             int pr = get_password(o, pw, sizeof pw, 0, lead, &inter);
             if (pr) goto done;
@@ -4467,23 +4509,52 @@ int benc_main(int argc, char **argv)
                 return failc(RC_OUTPUT, "public key '%s' already exists (use -f to overwrite)", pubpath); }
         }
 
-        f = fopen(privpath, "wb");
-        if (!f || fwrite(sk, 1, sklen, f) != sklen || fclose(f) != 0) {
-            if (f) fclose(f);
-            remove(privpath);
-            benc_kem_free(kem); benc_wipe(sk, sizeof sk);
-            return failc(RC_OUTPUT, "cannot write private key '%s'", privpath);
+        if (o.binout) {
+            f = fopen(privpath, "wb");
+            if (!f || fwrite(sk, 1, sklen, f) != sklen || fclose(f) != 0) {
+                if (f) fclose(f);
+                remove(privpath);
+                benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                return failc(RC_OUTPUT, "cannot write private key '%s'", privpath);
+            }
+        } else {
+            char *b64 = malloc(sklen * 2 + 4);
+            size_t blen = 0;
+            b64_encode_string(sk, sklen, b64, sklen * 2 + 4); blen = strlen(b64);
+            f = fopen(privpath, "wb");
+            if (!f || fwrite(b64, 1, blen, f) != blen || fputc('\n', f) == EOF || fclose(f) != 0) {
+                if (f) fclose(f);
+                remove(privpath);
+                free(b64); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                return failc(RC_OUTPUT, "cannot write private key '%s'", privpath);
+            }
+            free(b64);
         }
 #if BENC_POSIX
         chmod(privpath, 0600);
 #endif
-        f = fopen(pubpath, "wb");
-        if (!f || fwrite(pk, 1, pklen, f) != pklen || fclose(f) != 0) {
-            if (f) fclose(f);
-            remove(privpath);
-            remove(pubpath);
-            benc_kem_free(kem); benc_wipe(sk, sizeof sk);
-            return failc(RC_OUTPUT, "cannot write public key '%s'", pubpath);
+        if (o.binout) {
+            f = fopen(pubpath, "wb");
+            if (!f || fwrite(pk, 1, pklen, f) != pklen || fclose(f) != 0) {
+                if (f) fclose(f);
+                remove(privpath);
+                remove(pubpath);
+                benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                return failc(RC_OUTPUT, "cannot write public key '%s'", pubpath);
+            }
+        } else {
+            char *b64 = malloc(pklen * 2 + 4);
+            size_t blen = 0;
+            b64_encode_string(pk, pklen, b64, pklen * 2 + 4); blen = strlen(b64);
+            f = fopen(pubpath, "wb");
+            if (!f || fwrite(b64, 1, blen, f) != blen || fputc('\n', f) == EOF || fclose(f) != 0) {
+                if (f) fclose(f);
+                remove(privpath);
+                remove(pubpath);
+                free(b64); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                return failc(RC_OUTPUT, "cannot write public key '%s'", pubpath);
+            }
+            free(b64);
         }
 
         printf("Generated key pair: %s.pub / %s.priv\n", base, base);
