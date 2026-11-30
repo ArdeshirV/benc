@@ -395,6 +395,26 @@ if [ "$KEMAVAIL" = 1 ]; then
     "$BENC" decrypt --key "$WORK/kembad.priv" -f "$WORK/kempq.bcb" -o "$WORK/kem.bad.out" >/dev/null 2>&1
     [ $? -ne 0 ] && ok "kem wrong private key rejected" || bad "kem wrong private key accepted"
 
+    # --- test benc with text keys (user scenario) ---
+    printf 'Hello, World!\n' > "$WORK/somefile1.txt"
+    "$BENC" --keygen --textout -f -o "$WORK/kem" >/dev/null 2>&1
+    expect_rc "text keygen (user scenario) succeeds" 0 $?
+    "$BENC" --kem "$WORK/kem.pub" "$WORK/somefile1.txt" --force --output "$WORK/somefile1.txt.bcb" >/dev/null 2>&1
+    expect_rc "text key encrypt (user scenario) succeeds" 0 $?
+    "$BENC" -f --key "$WORK/kem.priv" "$WORK/somefile1.txt.bcb" -o "$WORK/somefile2.txt" >/dev/null 2>&1
+    expect_rc "text key decrypt (user scenario) succeeds" 0 $?
+    cmp -s "$WORK/somefile2.txt" "$WORK/somefile1.txt" && ok "text key user scenario round-trip" || bad "text key user scenario differs"
+
+    # --- test benc with binary keys (user scenario) ---
+    printf 'Hello, World!\n' > "$WORK/somefile1.txt"
+    "$BENC" --keygen --binout -f -o "$WORK/kem" >/dev/null 2>&1
+    expect_rc "binary keygen (user scenario) succeeds" 0 $?
+    "$BENC" --kem "$WORK/kem.pub" "$WORK/somefile1.txt" --force --output "$WORK/somefile1.txt.bcb" >/dev/null 2>&1
+    expect_rc "binary key encrypt (user scenario) succeeds" 0 $?
+    "$BENC" -f --key "$WORK/kem.priv" "$WORK/somefile1.txt.bcb" -o "$WORK/somefile2.txt" >/dev/null 2>&1
+    expect_rc "binary key decrypt (user scenario) succeeds" 0 $?
+    cmp -s "$WORK/somefile2.txt" "$WORK/somefile1.txt" && ok "binary key user scenario round-trip" || bad "binary key user scenario differs"
+
     # --- tampered ciphertext rejected ---
     cp "$WORK/kempq.bcb" "$WORK/kempq.tampered.bcb"
     printf 'x' | dd of="$WORK/kempq.tampered.bcb" bs=1 seek=100 conv=notrunc 2>/dev/null
