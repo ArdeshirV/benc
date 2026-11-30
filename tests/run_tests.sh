@@ -329,6 +329,36 @@ if [ "$KEMAVAIL" = 1 ]; then
     # second keypair for wrong-key rejection
     "$BENC" --keygen --output "$WORK/kembad" >/dev/null 2>&1
 
+    # --- key format: text (default) vs binary (--binout) ---
+    "$BENC" --keygen --textout --output "$WORK/kemtext" >/dev/null 2>&1
+    expect_rc "kem keygen --textout succeeds" 0 $?
+    "$BENC" --keygen --binout --output "$WORK/kembin" >/dev/null 2>&1
+    expect_rc "kem keygen --binout succeeds" 0 $?
+    # text keys are base64 (larger), binary keys are raw size
+    [ "$(wc -c < "$WORK/kemtext.pub")" -gt 1500 ] && ok "text pub key is base64" || bad "text pub key not base64"
+    [ "$(wc -c < "$WORK/kembin.pub")" -eq 1184 ] && ok "binary pub key is 1184 bytes" || bad "binary pub key wrong size"
+    [ "$(wc -c < "$WORK/kembin.priv")" -eq 2400 ] && ok "binary priv key is 2400 bytes" || bad "binary priv key wrong size"
+
+    # --- encrypt/decrypt with text keys ---
+    "$BENC" encrypt --kem "$WORK/kemtext.pub" -f "$WORK/text.txt" -o "$WORK/kemtext.bcb" >/dev/null 2>&1
+    expect_rc "encrypt with text pub key succeeds" 0 $?
+    "$BENC" decrypt --key "$WORK/kemtext.priv" -f "$WORK/kempq.bcb" -o "$WORK/kemtext.out" >/dev/null 2>&1
+    # use own container
+    "$BENC" decrypt --key "$WORK/kemtext.priv" -f "$WORK/kemtext.bcb" -o "$WORK/kemtext.out" >/dev/null 2>&1
+    expect_rc "decrypt with text priv key succeeds" 0 $?
+    cmp -s "$WORK/text.txt" "$WORK/kemtext.out" && ok "text key round-trip" || bad "text key differs"
+
+    # --- encrypt/decrypt with binary keys ---
+    "$BENC" encrypt --kem "$WORK/kembin.pub" -f "$WORK/text.txt" -o "$WORK/kembin.bcb" >/dev/null 2>&1
+    expect_rc "encrypt with binary pub key succeeds" 0 $?
+    "$BENC" decrypt --key "$WORK/kembin.priv" -f "$WORK/kembin.bcb" -o "$WORK/kembin.out" >/dev/null 2>&1
+    expect_rc "decrypt with binary priv key succeeds" 0 $?
+    cmp -s "$WORK/text.txt" "$WORK/kembin.out" && ok "binary key round-trip" || bad "binary key differs"
+
+    # --- mixed: text pub + binary priv (different keys, should fail) ---
+    "$BENC" decrypt --key "$WORK/kembin.priv" -f "$WORK/kemtext.bcb" -o "$WORK/kemmix.out" >/dev/null 2>&1
+    [ $? -ne 0 ] && ok "mixed key formats rejected" || bad "mixed key formats accepted"
+
     # --- PQ-only mode (no password) on text file ---
     "$BENC" encrypt --kem "$WORK/kem.pub" -f "$WORK/text.txt" -o "$WORK/kempq.bcb" >/dev/null 2>&1
     expect_rc "pq encrypt (text) succeeds" 0 $?
