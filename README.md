@@ -1,3 +1,5 @@
+[فارسی](README.md.fa)
+
 <div align="center">
 
 <img src="img/benc.png" alt="benc logo" width="160" />
@@ -806,20 +808,20 @@ payloads are stored uncompressed and only small files fit in memory — see
 ## 🗂️ Files
 
 ```text
-benc.c               CLI, container format and encryption core
-benc_platform.h      platform abstraction layer (OS, tty, file, path, entropy)
-benc_kem.c           Kyber-768 adapter over the vendored reference implementation
-benc_kem.h           KEM public interface
-benc_codecs.c        native LZMA2 and Zstd codecs
-benc_codecs.h        codec interface
-benc_tar.c           built-in tar for directory payloads
-benc_tar.h           tar interface
-benc.rc              Windows resource script (icon + version info)
-img/benc.ico         Windows application icon
-img/benc.png         project icon used in this README
-Makefile             cross-platform build
-tests/run_tests.sh   end-to-end test suite (make test)
-tests/data/          compatibility fixtures (version 2 and 3 lineage)
+libbenc/             self-contained library (all core functionality)
+  include/benc/      public API headers (benc.h, benc_version.h, ...)
+  src/               library implementation (crypto, codec, container, tar, kem, platform)
+  vendor/kyber/      vendored Kyber-768 reference (public domain / Apache-2.0)
+  Makefile           library build (all 17 platforms)
+  VERSION            single source of version
+cli/                 thin CLI wrapper
+  src/main.c         entry point (calls libbenc public API only)
+  tests/             end-to-end test suite
+tests/               compatibility fixtures and test data
+img/                 project icons
+Makefile             top-level build (builds libbenc then cli)
+README.md            this file
+LICENSE              MIT license
 ```
 
 ## Please Donate!
