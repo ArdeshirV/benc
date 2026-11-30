@@ -2314,6 +2314,7 @@ typedef struct {
     unsigned long iterations;
     int force, use_header_name, no_name, quiet;
     int binout;                  /* --binout: write a tight binary container */
+    int binout_explicit;          /* --binout was given explicitly */
     int compress;                /* COMP_* */
     int level;                   /* -1 = the codec default */
     long threads;                /* 0 = all cores / backend default */
@@ -4355,6 +4356,7 @@ static int parse_options(int argc, char **argv, int start, opts *o,
             o->compress = COMP_NONE;
         } else if (!strcmp(a, "-b") || !strcmp(a, "-B") || !strcmp(a, "--binout")) {
             o->binout = 1;
+            o->binout_explicit = 1;
         } else if (!strcmp(a, "-t") || !strcmp(a, "--textout")) {
             o->binout = 0;
         } else if (!strcmp(a, "-l") || !strcmp(a, "--level")) {
@@ -4477,6 +4479,7 @@ int benc_main(int argc, char **argv)
     o.level = -1;
     o.threads = 0;
     o.binout = 1;
+    o.binout_explicit = 0;
     rc = parse_options(argc, argv, 1 + consumed, &o, pos, &npos);
     if (rc == 2)
         return 0;
@@ -4509,7 +4512,7 @@ int benc_main(int argc, char **argv)
                 return failc(RC_OUTPUT, "public key '%s' already exists (use -f to overwrite)", pubpath); }
         }
 
-        if (o.binout) {
+        if (o.binout_explicit) {
             f = fopen(privpath, "wb");
             if (!f || fwrite(sk, 1, sklen, f) != sklen || fclose(f) != 0) {
                 if (f) fclose(f);
@@ -4533,7 +4536,7 @@ int benc_main(int argc, char **argv)
 #if BENC_POSIX
         chmod(privpath, 0600);
 #endif
-        if (o.binout) {
+        if (o.binout_explicit) {
             f = fopen(pubpath, "wb");
             if (!f || fwrite(pk, 1, pklen, f) != pklen || fclose(f) != 0) {
                 if (f) fclose(f);
