@@ -1,4 +1,4 @@
-[فارسی](README.md.fa)
+[فارسی](README.fa.md)
 
 <div align="center">
 
