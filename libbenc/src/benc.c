@@ -4512,7 +4512,7 @@ int benc_main(int argc, char **argv)
                 return failc(RC_OUTPUT, "public key '%s' already exists (use -f to overwrite)", pubpath); }
         }
 
-        if (o.binout_explicit) {
+        if (o.binout) {
             f = fopen(privpath, "wb");
             if (!f || fwrite(sk, 1, sklen, f) != sklen || fclose(f) != 0) {
                 if (f) fclose(f);
@@ -4536,7 +4536,7 @@ int benc_main(int argc, char **argv)
 #if BENC_POSIX
         chmod(privpath, 0600);
 #endif
-        if (o.binout_explicit) {
+        if (o.binout) {
             f = fopen(pubpath, "wb");
             if (!f || fwrite(pk, 1, pklen, f) != pklen || fclose(f) != 0) {
                 if (f) fclose(f);
