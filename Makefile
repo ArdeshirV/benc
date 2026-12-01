@@ -31,9 +31,11 @@ ifeq ($(TARGET),windows-arm64)
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
+    WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-arm64/libbenc.a
 endif
 ifeq ($(TARGET),macos-amd64)
     CC := x86_64-apple-darwin24.1-clang
+    WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-amd64/libbenc.a
 endif
 ifeq ($(TARGET),termux-arm64)
     CC := aarch64-linux-android21-clang
@@ -70,7 +72,7 @@ $(LIBBENC):
 
 $(BUILD)/%: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c  -Llibbenc/dist/$(TARGET) -Wl,--whole-archive -lbenc -Wl,--no-whole-archive $(WLIBS)
+	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c $(WHOLEARCHIVE) -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
 
 clean:
 	$(MAKE) -C libbenc TARGET=$(TARGET) clean
