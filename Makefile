@@ -21,10 +21,10 @@ ifeq ($(TARGET),windows-x86)
     CC := i686-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),windows-arm)
-    CC := /home/asohishn/Documents/Apps/llvm/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64/bin/armv7-w64-mingw32-gcc
+    CC := armv7-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),windows-arm64)
-    CC := /home/asohishn/Documents/Apps/llvm/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64/bin/aarch64-w64-mingw32-gcc
+    CC := aarch64-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/arm64-apple-darwin24.1-clang
