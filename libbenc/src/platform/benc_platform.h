@@ -23,6 +23,9 @@
 #endif
 
 #if BENC_WINDOWS
+#include <conio.h>
+#include <direct.h>
+#include <io.h>
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #  include <io.h>
