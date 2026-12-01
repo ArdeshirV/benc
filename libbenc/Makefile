@@ -67,6 +67,9 @@ endif
 ifeq ($(TARGET),android-amd64)
     CC := x86_64-linux-android21-clang
 endif
+ifeq ($(TARGET),bsd-amd64)
+    CC := clang
+endif
 ifeq ($(TARGET),native)
     CC ?= cc
 endif
@@ -109,4 +112,4 @@ macos-universal:
 clean:
 	rm -rf build dist
 
-.PHONY: all clean linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64
+.PHONY: all clean linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 bsd-amd64

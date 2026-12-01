@@ -142,7 +142,7 @@ android-amd64:
 	$(MAKE) TARGET=android-amd64
 
 all-platforms:
-	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 native; do \
+	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 bsd-amd64 native; do \
 		printf '  %-16s ' "$$p"; \
 		if $(MAKE) --no-print-directory TARGET=$$p >/dev/null 2>&1; then echo "built"; \
 		else echo "skipped (toolchain not available)"; fi; \
@@ -150,3 +150,6 @@ all-platforms:
 	@echo "Done."
 
 .PHONY: all clean test native-optimized all-platforms macos-universal linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 android-arm android-arm64 android-amd64
+
+bsd-amd64:
+	$(MAKE) TARGET=bsd-amd64
