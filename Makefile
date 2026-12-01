@@ -24,7 +24,7 @@ ifeq ($(TARGET),windows-arm)
     CC := armv7-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),windows-arm64)
-    CC := aarch64-w64-mingw32-gcc
+    CC := arm64ec-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
