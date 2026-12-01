@@ -86,7 +86,7 @@ if [ -f "$WORK/bin.txt.bcb" ]; then
 else
     bad "binary output produced"
 fi
-if head -c 5 "$WORK/bin.txt.bcb" | grep -q '^benc'; then
+if head -c 4 "$WORK/bin.txt.bcb" | grep -qi '^benc'; then
     ok "binary output starts with the container magic"
 else
     bad "binary output starts with the container magic"

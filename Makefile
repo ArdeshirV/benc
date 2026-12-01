@@ -21,10 +21,10 @@ ifeq ($(TARGET),windows-x86)
     CC := i686-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),windows-arm)
-    CC := armv7-w64-mingw32-gcc
+    CC := /home/asohishn/Documents/Apps/llvm/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64/bin/armv7-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),windows-arm64)
-    CC := aarch64-w64-mingw32-gcc
+    CC := /home/asohishn/Documents/Apps/llvm/llvm-mingw-20261117-ucrt-ubuntu-22.04-aarch64/bin/aarch64-w64-mingw32-gcc
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := /home/asohishn/Documents/Apps/Apple/osxcross/target/bin/arm64-apple-darwin24.1-clang
@@ -86,6 +86,55 @@ macos-universal:
 native-optimized:
 	$(MAKE) -C libbenc TARGET=native CFLAGS="-O3 -march=native -std=c99 -Wall -Wextra -Wpedantic"
 	$(CC) -O3 -march=native -std=c99 -Wall -Wextra -Wpedantic -Ilibbenc/include -o build/native/benc cli/src/main.c -Llibbenc/dist/native -lbenc
+
+
+linux-x86:
+	$(MAKE) TARGET=linux-x86
+
+linux-amd64:
+	$(MAKE) TARGET=linux-amd64
+
+linux-arm:
+	$(MAKE) TARGET=linux-arm
+
+linux-arm64:
+	$(MAKE) TARGET=linux-arm64
+
+termux-arm:
+	$(MAKE) TARGET=termux-arm
+
+termux-arm64:
+	$(MAKE) TARGET=termux-arm64
+
+termux-amd64:
+	$(MAKE) TARGET=termux-amd64
+
+windows-x86:
+	$(MAKE) TARGET=windows-x86
+
+windows-amd64:
+	$(MAKE) TARGET=windows-amd64
+
+windows-arm:
+	$(MAKE) TARGET=windows-arm
+
+windows-arm64:
+	$(MAKE) TARGET=windows-arm64
+
+macos-arm64:
+	$(MAKE) TARGET=macos-arm64
+
+macos-amd64:
+	$(MAKE) TARGET=macos-amd64
+
+android-arm:
+	$(MAKE) TARGET=android-arm
+
+android-arm64:
+	$(MAKE) TARGET=android-arm64
+
+android-amd64:
+	$(MAKE) TARGET=android-amd64
 
 all-platforms:
 	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 native; do \
