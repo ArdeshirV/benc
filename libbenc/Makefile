@@ -3,6 +3,12 @@ TARGET ?= native
 CC ?= cc
 CFLAGS ?= -O3 -std=c99 -Wall -Wextra -Wpedantic
 AR ?= ar
+ifeq ($(TARGET),windows-arm64)
+    AR := aarch64-w64-mingw32-ar
+endif
+ifeq ($(TARGET),windows-arm)
+    AR := armv7-w64-mingw32-ar
+endif
 
 # Toolchain selection per target
 ifeq ($(TARGET),linux-x86)
@@ -35,9 +41,13 @@ ifeq ($(TARGET),windows-amd64)
 endif
 ifeq ($(TARGET),windows-arm)
     CC := armv7-w64-mingw32-gcc
+    AR := armv7-w64-mingw32-ar
+    CFLAGS += --target=armv7-w64-windows-gnu
 endif
 ifeq ($(TARGET),windows-arm64)
-    CC := arm64ec-w64-mingw32-gcc
+    CC := aarch64-w64-mingw32-gcc
+    AR := aarch64-w64-mingw32-ar
+    CFLAGS += --target=aarch64-w64-windows-gnu
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
