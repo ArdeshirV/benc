@@ -1,5 +1,5 @@
 CC ?= cc
-CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
+CFLAGS ?= -O3 -std=c99 -Wall -Wextra -Wpedantic
 TARGET ?= native
 
 LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
