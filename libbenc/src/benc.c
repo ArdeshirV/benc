@@ -3121,20 +3121,26 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
         goto done;
     }
     if (o->binout) {
-        /* v6 binary container: magic "BENC" + version + length-prefixed canonical header + raw body */
+        /* v6 binary container: magic "BENC" + version + base64-encoded canonical header + raw body */
         size_t clen = strlen(canon);
+        char *b64canon = malloc(clen * 2 + 4);
+        size_t b64len = 0;
+        b64_encode_string((const uint8_t *)canon, clen, b64canon, clen * 2 + 4);
+        b64len = strlen(b64canon);
         uint8_t hdr[4 + 1 + 4];
         hdr[0] = 'B'; hdr[1] = 'E'; hdr[2] = 'N'; hdr[3] = 'C';
-        hdr[4] = 6;  /* v6 binary container */
-        hdr[5] = (uint8_t)((clen >> 24) & 0xFF);
-        hdr[6] = (uint8_t)((clen >> 16) & 0xFF);
-        hdr[7] = (uint8_t)((clen >> 8) & 0xFF);
-        hdr[8] = (uint8_t)(clen & 0xFF);
+        hdr[4] = 6;
+        hdr[5] = (uint8_t)((b64len >> 24) & 0xFF);
+        hdr[6] = (uint8_t)((b64len >> 16) & 0xFF);
+        hdr[7] = (uint8_t)((b64len >> 8) & 0xFF);
+        hdr[8] = (uint8_t)(b64len & 0xFF);
         if (fwrite(hdr, 1, 9, out) != 9 ||
-            fwrite(canon, 1, clen, out) != clen) {
+            fwrite(b64canon, 1, b64len, out) != b64len) {
+            free(b64canon);
             failc(RC_OUTPUT, "cannot write output");
             goto done;
         }
+        free(b64canon);
     } else {
         if (write_header(out, &h) || b64_w_init(&w, out)) {
             failc(RC_OUTPUT, "cannot write header");
@@ -3654,11 +3660,21 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
                 failc(RC_FORMAT, "container header too long");
                 goto done;
             }
-            if (fread(canon, 1, hlen, in) != hlen) {
+            char *b64canon = malloc(hlen + 1);
+            if (fread(b64canon, 1, hlen, in) != hlen) {
+                free(b64canon);
                 failc(RC_FORMAT, "file is truncated");
                 goto done;
             }
-            canon[hlen] = '\0';
+            b64canon[hlen] = '\0';
+            size_t declen;
+            if (b64_decode_buf(b64canon, (uint8_t *)canon, sizeof canon - 1, &declen) != 0) {
+                free(b64canon);
+                failc(RC_FORMAT, "invalid binary container header");
+                goto done;
+            }
+            canon[declen] = '\0';
+            free(b64canon);
             if (parse_canonical(canon, &h)) {
                 failc(RC_FORMAT, "invalid binary container header");
                 goto done;
@@ -3959,8 +3975,14 @@ static int cmd_info(const char *path)
             if (fread(v6hdr, 1, 9, in) != 9) { fclose(in); return failc(RC_FORMAT, "file is truncated"); }
             uint32_t hlen = ((uint32_t)v6hdr[5] << 24) | ((uint32_t)v6hdr[6] << 16) | ((uint32_t)v6hdr[7] << 8) | v6hdr[8];
             if (hlen >= sizeof canon_bin - 1) { fclose(in); return failc(RC_FORMAT, "container header too long"); }
-            if (fread(canon_bin, 1, hlen, in) != hlen) { fclose(in); return failc(RC_FORMAT, "file is truncated"); }
-            canon_bin[hlen] = '\0';
+            char *b64canon = malloc(hlen + 1);
+            if (fread(b64canon, 1, hlen, in) != hlen) { free(b64canon); fclose(in); return failc(RC_FORMAT, "file is truncated"); }
+            b64canon[hlen] = '\0';
+            size_t declen;
+            if (b64_decode_buf(b64canon, (uint8_t *)canon_bin, sizeof canon_bin - 1, &declen) != 0) {
+                free(b64canon); fclose(in); return failc(RC_FORMAT, "invalid binary container header"); }
+            canon_bin[declen] = '\0';
+            free(b64canon);
             if (parse_canonical(canon_bin, &h)) { fclose(in); return failc(RC_FORMAT, "invalid binary container header"); }
         } else if (hn >= 4 && memcmp(head, "benc|", 4) == 0) {
             bin = 1;
