@@ -3067,7 +3067,7 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
         } else {
             /* text: read all, base64 decode */
             char *buf = malloc(ksize + 1);
-            fread(buf, 1, ksize, kf);
+            if (fread(buf, 1, ksize, kf) != (size_t)ksize) { free(buf); fclose(kf); return failc(RC_INPUT, "cannot read key file"); }
             buf[ksize] = '\0';
             /* strip trailing whitespace/newlines */
             while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
@@ -3744,8 +3744,8 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
             sklen = nread;
         } else {
             char *buf = malloc(ksize + 1);
-            fread(buf, 1, ksize, kf);
-            buf[fsize] = '\0';
+            if (fread(buf, 1, ksize, kf) != (size_t)ksize) { free(buf); fclose(kf); return failc(RC_INPUT, "cannot read key file"); }
+            buf[ksize] = '\0';
             while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
                 buf[--ksize] = '\0';
             size_t n;
