@@ -831,8 +831,3 @@ Ethereum `0x6E6465394D14975956cd1BD37ab4E35F2C60300E`
 Copyright&copy; 2026 [ArdeshirV](mailto:ArdeshirV@protonmail.com), Licensed under Apache License 2.0
 
 
----
-
-> **توجه:** ترجمهٔ کامل فارسی در حال تکمیل است. برای اطلاعات کامل، نسخهٔ
-> [English](README.md) را ببینید.
-

@@ -4334,7 +4334,9 @@ static void usage(FILE *fp)
         "Container format:\n"
         "  PBKDF2-HMAC-SHA256 keys, ChaCha20 encryption, HMAC-SHA256 tag.\n"
         "  Binary container (.bcb) by default; ASCII text container (.bct)\n"
-        "  with --textout. Post-quantum: ML-KEM-768 (container format v5).\n",
+        "  with --textout. Post-quantum: ML-KEM-768 (container format v5).\n"
+        "\n"
+        "Copyright (c) 2026 ArdeshirV. Licensed under Apache License 2.0.\n",
         BENC_NAME, BENC_VERSION, BENC_NAME, BENC_NAME, BENC_NAME, BENC_NAME,
         BENC_NAME,
         "<input>.bcb", "strips .bcb/.bct",
