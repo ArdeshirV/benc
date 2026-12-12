@@ -14,7 +14,7 @@
   <img alt="C99" src="https://img.shields.io/badge/language-C99-2b6cb0?style=for-the-badge&logo=c&logoColor=white" />
   <img alt="no dependencies" src="https://img.shields.io/badge/dependencies-none-38a169?style=for-the-badge" />
   <img alt="platforms" src="https://img.shields.io/badge/platforms-Windows%20·%20macOS%20·%20Linux%20·%20BSD%20·%20Termux-805ad5?style=for-the-badge" />
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-718096?style=for-the-badge" />
+  <img alt="license" src="https://img.shields.io/badge/license-Apache%202.0-718096?style=for-the-badge" />
 </p>
 
 <sub>ChaCha20 · HMAC-SHA256 · PBKDF2 · LZMA2 · Zstd — همگی داخل خود پروژه پیاده‌سازی شده‌اند</sub>
@@ -828,7 +828,7 @@ We truly appreciate and thank you for any donation you can give to our project.
 
 Ethereum `0x6E6465394D14975956cd1BD37ab4E35F2C60300E`
 
-Copyright&copy; 2026 [ArdeshirV](mailto:ArdeshirV@protonmail.com), Licensed under GPL<sup>v3+</sup>
+Copyright&copy; 2026 [ArdeshirV](mailto:ArdeshirV@protonmail.com), Licensed under Apache License 2.0
 
 
 ---
