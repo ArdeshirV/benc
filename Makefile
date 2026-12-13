@@ -1,6 +1,7 @@
 CC ?= cc
 CFLAGS ?= -O3 -std=c99 -Wall -Wextra -Wpedantic
 TARGET ?= native
+LLD64 := $(CURDIR)/scripts/ld64.lld
 
 LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
 BUILD := build/$(TARGET)
@@ -27,15 +28,16 @@ endif
 ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
     CFLAGS += --target=aarch64-w64-windows-gnu
-    CFLAGS += --target=aarch64-w64-windows-gnu
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
     WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-arm64/libbenc.a
+    LDFLAGS += --ld-path=$(LLD64)
 endif
 ifeq ($(TARGET),macos-amd64)
     CC := x86_64-apple-darwin24.1-clang
     WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-amd64/libbenc.a
+    LDFLAGS += --ld-path=$(LLD64)
 endif
 ifeq ($(TARGET),termux-arm64)
     CC := aarch64-linux-android21-clang
@@ -72,7 +74,7 @@ $(LIBBENC):
 
 $(BUILD)/%: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c $(WHOLEARCHIVE) -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Ilibbenc/include -o $@ cli/src/main.c $(WHOLEARCHIVE) -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
 
 clean:
 	$(MAKE) -C libbenc TARGET=$(TARGET) clean

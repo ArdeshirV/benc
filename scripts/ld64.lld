@@ -1,0 +1,5 @@
+#!/bin/sh
+# ld64.lld wrapper: use LLVM lld in Darwin mode.
+# osxcross's cctools ld64 needs host libdispatch which is often missing;
+# LLVM lld (23.x) supports Mach-O via -flavor darwin.
+exec lld -flavor darwin "$@"
