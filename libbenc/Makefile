@@ -68,8 +68,7 @@ ifeq ($(TARGET),android-amd64)
     CC := x86_64-linux-android21-clang
 endif
 ifeq ($(TARGET),bsd-x86)
-    CC := gcc
-    CFLAGS += -m32
+    CC := i686-linux-gnu-gcc
 endif
 ifeq ($(TARGET),bsd-arm)
     CC := arm-linux-gnueabihf-gcc

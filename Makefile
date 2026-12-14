@@ -39,6 +39,18 @@ ifeq ($(TARGET),macos-amd64)
     WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-amd64/libbenc.a
     LDFLAGS += --ld-path=$(LLD64)
 endif
+ifeq ($(TARGET),bsd-x86)
+    CC := i686-linux-gnu-gcc
+endif
+ifeq ($(TARGET),bsd-amd64)
+    CC := clang
+endif
+ifeq ($(TARGET),bsd-arm)
+    CC := arm-linux-gnueabihf-gcc
+endif
+ifeq ($(TARGET),bsd-arm64)
+    CC := aarch64-linux-gnu-gcc
+endif
 ifeq ($(TARGET),termux-arm64)
     CC := aarch64-linux-android21-clang
 endif
@@ -146,8 +158,12 @@ android-amd64:
 all-platforms:
 	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 bsd-x86 bsd-amd64 bsd-arm bsd-arm64 native; do \
 		printf '  %-16s ' "$$p"; \
-		if $(MAKE) --no-print-directory TARGET=$$p >/dev/null 2>&1; then echo "built"; \
-		else echo "skipped (toolchain not available)"; fi; \
+		if [ "$$p" = "macos-universal" ]; then \
+			ok=0; $(MAKE) --no-print-directory macos-universal >/dev/null 2>&1 && ok=1; \
+		else \
+			ok=0; $(MAKE) --no-print-directory TARGET=$$p >/dev/null 2>&1 && ok=1; \
+		fi; \
+		if [ "$$ok" = 1 ]; then echo "built"; else echo "skipped (toolchain not available)"; fi; \
 	done
 	@echo "Done."
 
