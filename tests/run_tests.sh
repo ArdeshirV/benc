@@ -468,6 +468,33 @@ echo "== v5 round trips with other data and parameters =="
 "$BENC" decrypt -q -f -p 'another password' "$WORK/crlf2.bct" -o "$WORK/crlf2.out" >/dev/null 2>&1
 expect_same "v5 round trip with different password" "$WORK/crlf.txt" "$WORK/crlf2.out"
 
+echo "== directory extraction cleanup =="
+mkdir -p "$WORK/tree/sub/deep"
+printf 'nested\n' > "$WORK/tree/sub/deep/file.txt"
+printf 'quote\n' > "$WORK/tree/a b's quote.txt"
+if [ -d /dev/shm ] && [ -w /dev/shm ]; then TMPBASE=/dev/shm; else TMPBASE=${TMPDIR:-/tmp}; fi
+find "$TMPBASE" -maxdepth 1 -type d -name 'benc-dir-*' 2>/dev/null | sort > "$WORK/shm.before"
+"$BENC" encrypt -q -f -p "$PW" "$WORK/tree" -o "$WORK/tree.bcb" >/dev/null 2>&1
+expect_rc "encrypt directory archive" 0 $?
+"$BENC" decrypt -q -f -p "$PW" "$WORK/tree.bcb" -o "$WORK/tree.out" >/dev/null 2>&1
+expect_rc "decrypt directory archive" 0 $?
+if [ -f "$WORK/tree.out/sub/deep/file.txt" ] && cmp -s "$WORK/tree.out/sub/deep/file.txt" "$WORK/tree/sub/deep/file.txt"; then
+    ok "nested directory extracted"
+else
+    bad "nested directory extracted"
+fi
+if [ -f "$WORK/tree.out/a b's quote.txt" ]; then
+    ok "filename with spaces and a quote extracted"
+else
+    bad "filename with spaces and a quote extracted"
+fi
+find "$TMPBASE" -maxdepth 1 -type d -name 'benc-dir-*' 2>/dev/null | sort > "$WORK/shm.after"
+if comm -13 "$WORK/shm.before" "$WORK/shm.after" | grep -q .; then
+    bad "leftover staging directories: $(comm -13 "$WORK/shm.before" "$WORK/shm.after" | tr '\n' ' ')"
+else
+    ok "no leftover staging directories"
+fi
+
 echo
 if [ "$FAILED" -eq 0 ]; then
     echo "all $PASSED tests passed"

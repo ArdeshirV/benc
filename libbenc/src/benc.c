@@ -3332,6 +3332,115 @@ static int verify_bin(FILE *in, const char *canon, size_t clen,
     return verify_auth(&mac, &ver, &pg, cipher_len);
 }
 
+#if BENC_POSIX
+static int recursive_remove(const char *path)
+{
+    DIR *d;
+    struct dirent *ent;
+    struct stat st;
+    char child[4096];
+    int rc = 0;
+
+    if (lstat(path, &st) != 0)
+        return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode))
+        return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
+
+    d = opendir(path);
+    if (!d)
+        return -1;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        if (snprintf(child, sizeof child, "%s/%s", path, ent->d_name) >= (int)sizeof child) {
+            rc = -1;
+            break;
+        }
+        if (recursive_remove(child) != 0) {
+            rc = -1;
+            break;
+        }
+    }
+    closedir(d);
+    if (rc == 0 && rmdir(path) != 0 && errno != ENOENT)
+        rc = -1;
+    return rc;
+}
+#elif BENC_WINDOWS
+static int recursive_remove(const char *path)
+{
+    char pattern[4096];
+    char child[4096];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    DWORD a;
+    DWORD last = 0;
+    int rc = 0;
+    int done = 0;
+
+    a = GetFileAttributesA(path);
+    if (a == INVALID_FILE_ATTRIBUTES)
+        return errno == ENOENT ? 0 : -1;
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+        return DeleteFileA(path) ? 0 : -1;
+
+    if (snprintf(pattern, sizeof pattern, "%s\\*", path) >= (int)sizeof pattern)
+        return -1;
+    h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+            continue;
+        if (snprintf(child, sizeof child, "%s\\%s", path, fd.cFileName) >= (int)sizeof child) {
+            rc = -1;
+            done = 1;
+            break;
+        }
+        a = GetFileAttributesA(child);
+        if (a == INVALID_FILE_ATTRIBUTES) {
+            rc = -1;
+            done = 1;
+            break;
+        }
+        if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            SetFileAttributesA(child, FILE_ATTRIBUTE_NORMAL);
+            if (recursive_remove(child) != 0) {
+                rc = -1;
+                done = 1;
+                break;
+            }
+        } else {
+            SetFileAttributesA(child, FILE_ATTRIBUTE_NORMAL);
+            if ((a & FILE_ATTRIBUTE_REPARSE_POINT) && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (!RemoveDirectoryA(child) && !DeleteFileA(child)) {
+                    rc = -1;
+                    done = 1;
+                    break;
+                }
+            } else if (!DeleteFileA(child)) {
+                rc = -1;
+                done = 1;
+                break;
+            }
+        }
+    } while (!done && FindNextFileA(h, &fd) != 0);
+    if (rc == 0 && !done)
+        last = GetLastError();
+    FindClose(h);
+    if (rc == 0 && !done && last != ERROR_NO_MORE_FILES)
+        rc = -1;
+    if (rc == 0 && !RemoveDirectoryA(path))
+        rc = -1;
+    return rc;
+}
+#else
+static int recursive_remove(const char *path)
+{
+    return remove(path) == 0 || errno == ENOENT ? 0 : -1;
+}
+#endif
+
 static int decrypt_unpack_archive(const char *tar, const char *in_path,
                                   const char *out_path, const benc_header *h,
                                   const opts *o, unsigned long t0,
@@ -3374,29 +3483,19 @@ static int decrypt_unpack_archive(const char *tar, const char *in_path,
     sprintf(childp, "%s/%s", xdir, child);
     if (copy_tree(childp, out_path) != 0) {
         free(childp);
+        recursive_remove(xdir);
         free(xdir);
         failc_errno(RC_OUTPUT, "cannot create output", out_path);
         return -1;
     }
     free(childp);
-#if BENC_POSIX
-    {
-        char rmcmd[8192];
-        int r;
-        snprintf(rmcmd, sizeof rmcmd, "rm -rf '%s'", xdir);
-        r = system(rmcmd);
-        (void)r;
-    }
-#elif BENC_WINDOWS
-    _rmdir(xdir);
-#else
-    remove(xdir);
-#endif
+    recursive_remove(xdir);
     free(xdir);
     report_result(o, "Extracted", in_path, out_path, cipher_len, t0, "");
     return 0;
 
 out:
+    recursive_remove(xdir);
     free(xdir);
     return -1;
 }
