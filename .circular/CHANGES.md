@@ -48,7 +48,7 @@ Complete implementation of libbenc public API enabling external C/C++ consumers 
 - `benc_buf_free_secure()` - Secure wipe and free buffer
 
 ### Version/Info
-- `benc_version()` - Return version string "1.9.5"
+- `benc_version()` - Return version string "1.10.0"
 - `benc_abi_version()` - Return ABI version (1)
 - `benc_strerror()` - Convert status code to human-readable string
 - `benc_status_to_exit_code()` - Convert status to CLI exit code

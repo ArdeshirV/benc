@@ -6,7 +6,7 @@
 - Repository: /home/asohishn/Documents/Projects/C-C++/Plain C++/benc
 - Commit: cee78e8 "Update"
 - Branch: main (clean, up to date with origin/main)
-- Version: 1.9.5
+- Version: 1.10.0
 - 104 tests passing
 
 ### Issues Found

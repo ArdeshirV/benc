@@ -61,7 +61,7 @@
 
 ## Phase 8: CI and Release Readiness ⏳ PENDING
 - GitHub Actions workflows not yet created
-- Version 1.9.5 preserved (no breaking API changes)
+- Version 1.10.0 preserved (no breaking API changes)
 - Release tags not created
 
 ## Phase 9: Circular Records ✅ IN PROGRESS
