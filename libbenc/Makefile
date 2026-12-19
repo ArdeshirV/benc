@@ -35,19 +35,21 @@ ifeq ($(TARGET),termux-amd64)
 endif
 ifeq ($(TARGET),windows-x86)
     CC := i686-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-amd64)
     CC := x86_64-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm)
     CC := armv7-w64-mingw32-gcc
     AR := armv7-w64-mingw32-ar
-    CFLAGS += --target=armv7-w64-windows-gnu
+    CFLAGS += --target=armv7-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
     AR := aarch64-w64-mingw32-ar
-    CFLAGS += --target=aarch64-w64-windows-gnu
+    CFLAGS += --target=aarch64-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
