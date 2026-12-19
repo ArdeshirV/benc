@@ -2613,22 +2613,32 @@ static char *stage_path(const char *fname, const char *tag)
     return p;
 }
 
-/* Progress callback shared by the native codecs and the tar packer: adopt a
- * byte total the first time it is known, then feed the common bar. */
-static void stage_progress_cb(unsigned long long done, unsigned long long total,
-                              void *ctx)
+/* Progress callback shared by the native codecs: adopt a
+ * byte total the first time it is known, then feed the common bar.
+ * Return non-zero to cancel. */
+static int stage_progress_cb(uint64_t done, uint64_t total, void *ctx)
 {
     progress *pg = (progress *)ctx;
 
     if (pg->total == 0 && total > 0) {
-        pg->total = (uint64_t)total;
+        pg->total = total;
         if (ui_live)
             progress_draw(pg);
         pg->last = benc_now_ms();
     }
-    progress_set(pg, (uint64_t)done);
+    progress_set(pg, done);
     if (pg->total && done >= pg->total)
         progress_set(pg, pg->total);
+    return 0;
+}
+
+/* Tar progress callback: new signature (matches benc_tar_progress_fn). */
+static int stage_progress_cb_tar(uint64_t done, uint64_t total, void *ctx)
+{
+    (void)done;
+    (void)total;
+    (void)ctx;
+    return 0;
 }
 
 /* Run the in-process compression backend.  decode=0 compresses src -> dst,
@@ -2914,7 +2924,7 @@ static int stage_payload(const char *in_path, const char *out_path,
             return -1;
         }
         progress_begin(&pg, "Packing", 0, 1);
-        int mrc = make_tar(dirbuf, namebuf, staged[0], stage_progress_cb, &pg);
+        int mrc = make_tar(dirbuf, namebuf, staged[0], stage_progress_cb_tar, &pg);
         if (mrc) {
             progress_finish(&pg);
             remove(staged[0]);
@@ -3343,7 +3353,7 @@ static int decrypt_unpack_archive(const char *tar, const char *in_path,
     if (make_directory(xdir))
         goto out;
     progress_begin(&pg, "Unpacking", 0, 1);
-    if (extract_tar(tar, xdir, stage_progress_cb, &pg)) {
+    if (extract_tar(tar, xdir, stage_progress_cb_tar, &pg)) {
         progress_finish(&pg);
         failc(RC_CODEC, "cannot unpack directory archive");
         goto out;

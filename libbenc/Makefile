@@ -88,7 +88,7 @@ DIST_DIR := dist/$(TARGET)
 
 VENDOR = vendor/kyber
 
-SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
+SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
        $(VENDOR)/kem.c $(VENDOR)/indcpa.c $(VENDOR)/polyvec.c $(VENDOR)/poly.c \
        $(VENDOR)/ntt.c $(VENDOR)/reduce.c $(VENDOR)/cbd.c $(VENDOR)/verify.c \
        $(VENDOR)/fips202.c $(VENDOR)/symmetric-shake.c $(VENDOR)/randombytes.c

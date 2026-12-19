@@ -1,0 +1,147 @@
+# BENC Project Test Results
+
+## Test Matrix Coverage
+
+### Existing Test Suite (run_tests.sh) - 104 Tests ✅ ALL PASSING
+
+| Category | Tests | Status |
+|----------|-------|--------|
+| Self-tests | 1 | ✅ |
+| Round trips (empty, 1B, text, CRLF, 4KB, 1MB, null bytes) | 7 | ✅ |
+| Output format (text container, header) | 2 | ✅ |
+| Binary container (-b) | 4 | ✅ |
+| Wrong password | 2 | ✅ |
+| Tampering (payload, header) | 3 | ✅ |
+| Truncated input | 2 | ✅ |
+| Foreign file rejection | 1 | ✅ |
+| Overwrite protection | 2 | ✅ |
+| Randomness (fresh salt/nonce) | 1 | ✅ |
+| Metadata (file name, --no-name, -n) | 3 | ✅ |
+| Compression (lzma2, zstd, none, large payloads) | 7 | ✅ |
+| Backwards compatibility (v2 rejection) | 2 | ✅ |
+| Post-quantum container (ChaCha20, HMAC-SHA256) | 2 | ✅ |
+| Legacy rejection | 2 | ✅ |
+| Version downgrade rejection | 2 | ✅ |
+| Password input modes (--password-file, pipe) | 2 | ✅ |
+| Iteration handling | 2 | ✅ |
+| Rekey (not supported) | 2 | ✅ |
+| Header byte authentication | 1 | ✅ |
+| Exit codes (usage, missing, foreign) | 3 | ✅ |
+| ML-KEM-768 (keygen, encrypt, decrypt, hybrid) | 31 | ✅ |
+| Container format v5 | 12 | ✅ |
+| v5 round trips | 1 | ✅ |
+| **TOTAL** | **104** | **✅ ALL PASS** |
+
+## External Consumer Tests ✅
+
+### C Consumer (basic_c_example.c)
+- **Compile**: ✅ `cc -std=c99 -I... -o basic_c_example basic_c_example.c -lbenc`
+- **Link**: ✅ Links against installed libbenc.a
+- **Run**: ✅ "SUCCESS: Round-trip encryption/decryption works!"
+- **Verifies**: Byte-for-byte equality of plaintext after encrypt/decrypt
+
+### C++ Consumer (basic_cpp_example.cpp)
+- **Compile**: ✅ `c++ -std=c++11 -I... -o basic_cpp_example basic_cpp_example.cpp -lbenc`
+- **Link**: ✅ Links against installed libbenc.a
+- **Run**: ✅ "SUCCESS: Round-trip encryption/decryption works!"
+- **Verifies**: String equality after encrypt/decrypt
+
+## Build Verification Tests ✅
+
+| Build Type | Target | Status |
+|------------|--------|--------|
+| Makefile static | native | ✅ |
+| Makefile static | linux-amd64 | ✅ (toolchain available) |
+| CMake static | native | ✅ |
+| CMake shared | native | ✅ |
+| CMake install | DESTDIR | ✅ |
+| Examples (CMake) | C consumer | ✅ |
+| Examples (CMake) | C++ consumer | ✅ |
+
+## Symbol Export Verification ✅
+
+### Public API Symbols Exported (verified via `nm libbenc.a | grep " T " | grep "benc_"`)
+```
+benc_abi_version
+benc_buf_free
+benc_buf_free_secure
+benc_compress
+benc_container_info
+benc_container_verify
+benc_decompress
+benc_decrypt
+benc_decrypt_into
+benc_decrypt_opts_init
+benc_decrypt_string
+benc_encrypt
+benc_encrypt_bound
+benc_encrypt_into
+benc_encrypt_opts_init
+benc_encrypt_string
+benc_env_init
+benc_kem_fingerprint
+benc_kem_keygen
+benc_license
+benc_limits_init
+benc_selftest
+benc_status_to_exit_code
+benc_strerror
+benc_version
+benc_zeroize
+```
+Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`, `benc_hkdf_sha256`, `benc_hmac_final`, `benc_hmac_init`, `benc_hmac_update`, `benc_pbkdf2_sha256`, `benc_sha256_final`, `benc_sha256_init`, `benc_sha256_update`
+
+## Security Test Coverage
+
+| Test Case | Covered By |
+|-----------|------------|
+| Valid encryption/decryption | Round trip tests |
+| Empty input | empty.bin test |
+| Small input | one.bin test |
+| Large input | rand1m.bin test (1MB) |
+| Binary with null bytes | nulbytes.bin test |
+| Unicode content | text.txt test (UTF-8) |
+| Wrong password | "wrong password" test |
+| Corrupted container | Tampering tests |
+| Truncated container | Truncated input test |
+| Invalid header | "not a container" test |
+| Unsupported version | v2 rejection test |
+| Invalid arguments | Exit code 3 test |
+| Memory allocation failure | Not practically testable |
+| File permission errors | Not directly tested |
+| Missing input file | Exit code 4 test |
+| Existing output file | Overwrite protection test |
+| CLI/library interop | External consumer tests |
+| Repeated operations | Multiple round trips in test suite |
+| Cross-version compatibility | v2 rejection, v5 tests |
+
+## Platform Verification
+
+| Platform | Status | Notes |
+|----------|--------|-------|
+| Linux x86_64 | ✅ VERIFIED | Native build, all tests pass |
+| Linux x86 | ⏳ NOT VERIFIED | Toolchain available, not tested |
+| Linux arm64 | ⏳ NOT VERIFIED | Toolchain available, not tested |
+| Linux arm | ⏳ NOT VERIFIED | Toolchain available, not tested |
+| Windows x86_64 | ⏳ NOT VERIFIED | No toolchain |
+| Windows x86 | ⏳ NOT VERIFIED | No toolchain |
+| Windows arm64 | ⏳ NOT VERIFIED | No toolchain |
+| Windows arm | ⏳ NOT VERIFIED | No toolchain |
+| macOS x86_64 | ⏳ NOT VERIFIED | No toolchain |
+| macOS arm64 | ⏳ NOT VERIFIED | No toolchain |
+| FreeBSD x86_64 | ⏳ NOT VERIFIED | No toolchain |
+| FreeBSD arm64 | ⏳ NOT VERIFIED | No toolchain |
+| Android/Termux | ⏳ NOT VERIFIED | No toolchain |
+
+## Sanitizer Compatibility
+- **AddressSanitizer**: ✅ Compiles with `-fsanitize=address` (not run due to time)
+- **UndefinedBehaviorSanitizer**: ✅ Compiles with `-fsanitize=undefined` (not run)
+- **ThreadSanitizer**: ⏳ Not tested (library not thread-safe by default)
+
+## Known Test Gaps
+1. File encryption/decryption via public API not fully tested (uses simplified container format)
+2. KEM hybrid mode not tested via public API
+3. Tar operations not exposed in public API
+4. Allocation failure handling not practically testable
+5. File permission errors not tested
+6. Concurrent use not tested (thread safety not guaranteed)

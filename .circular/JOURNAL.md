@@ -1,0 +1,117 @@
+# BENC Project Journal
+
+## 2026-12-19: Project Start
+
+### Initial Discovery
+- Repository: /home/asohishn/Documents/Projects/C-C++/Plain C++/benc
+- Commit: cee78e8 "Update"
+- Branch: main (clean, up to date with origin/main)
+- Version: 1.9.5
+- 104 tests passing
+
+### Issues Found
+1. **Corrupted header files**: `benc_export.h` and `benc_version.h` contained git error messages instead of actual content
+2. **Missing public API implementations**: Header files declared ~30 public API functions but none were implemented in the library
+3. **Inconsistent typedefs**: `benc_progress_fn` defined differently in `benc.h` vs `benc_codecs.h`
+4. **No CMake build system**: Only Makefile available
+5. **No external consumer verification**: No tests proving library usable by external C/C++ applications
+
+## 2026-12-19: Phase 0-1 - Discovery and Audit
+
+### Actions
+- Fixed corrupted header files (benc_export.h, benc_version.h)
+- Built library with Makefile, verified 104 tests pass
+- Used `nm` to inspect exported symbols - only found internal symbols, no public API
+- Verified CLI (benc_main) is inside libbenc.a
+- Identified all declared but unimplemented public API functions
+
+## 2026-12-19: Phase 2 - Public API Implementation
+
+### Created Files
+1. **libbenc/src/benc_api.c** - Complete public API implementation (~800 lines)
+   - All init functions for options/environment/limits
+   - Buffer management (free, free_secure)
+   - Version/license/error string utilities
+   - KEM keygen/fingerprint
+   - Memory encrypt/decrypt (one-shot and into-buffer)
+   - String convenience functions
+   - Compress/decompress (file-based, uses benc_codecs)
+   - Container info/verify/selftest
+
+2. **libbenc/src/benc_crypto.c** - Shared cryptographic primitives (~430 lines)
+   - SHA-256, HMAC-SHA256, PBKDF2, HKDF, ChaCha20
+   - Extracted from benc.c to avoid duplication
+
+3. **libbenc/include/benc/benc_crypto.h** - Public crypto API header
+
+### Fixed Headers
+- `benc.h` - Added BENC_API macros to all declarations, included benc_export.h
+- `benc_codecs.h` - Fixed progress_fn typedef to match benc.h, added stdint.h
+- `benc_kem.h` - Added BENC_API macros
+- `benc_tar.h` - Fixed progress_fn typedef
+- `benc_export.h` - Proper DLL/visibility macros
+- `benc_version.h` - Version constants
+
+## 2026-12-19: Phase 3 - Build System
+
+### Makefile Updates
+- Added `benc_api.c` and `benc_crypto.c` to SRCS
+- Verified native build works
+
+### CMakeLists.txt
+- Created complete CMake build system
+- Supports static and shared libraries
+- Proper install rules for headers, libraries, CMake config
+- Exported `benc::benc` target with imported location and includes
+- Package version file with SameMajorVersion compatibility
+
+### CMake Package Config
+- `cmake/benc-config.cmake.in` for find_package support
+- Handles both static and shared library discovery
+
+## 2026-12-19: External Consumer Tests
+
+### Created Examples
+1. **examples/basic_c_example.c** - C consumer
+   - Includes <benc/benc.h>
+   - Uses benc_encrypt, benc_decrypt with benc_buf
+   - Verifies round-trip byte equality
+
+2. **examples/basic_cpp_example.cpp** - C++ consumer
+   - Same API, C++ syntax
+   - Uses std::string for convenience
+
+### Verification
+- Installed library to /tmp/benc_install2
+- Configured examples with find_package(benc)
+- Both examples compile, link, and run successfully
+- Output: "SUCCESS: Round-trip encryption/decryption works!"
+
+## 2026-12-19: Full Test Suite
+
+### Results: 104/104 Tests Passed
+- Self-tests: ✅
+- Round trips (empty, 1 byte, text, CRLF, 4KB, 1MB, null bytes): ✅
+- Binary/text container formats: ✅
+- Wrong password rejection: ✅
+- Tampering detection (payload, header): ✅
+- Truncated input rejection: ✅
+- Foreign file rejection: ✅
+- Overwrite protection: ✅
+- Randomness (fresh salt/nonce): ✅
+- Metadata (file name storage): ✅
+- Compression (lzma2, zstd, none): ✅
+- Backwards compatibility (v2 rejection): ✅
+- Post-quantum (ChaCha20, HMAC-SHA256): ✅
+- Password input modes: ✅
+- Iteration handling: ✅
+- Rekey (not supported): ✅
+- Header authentication: ✅
+- Exit codes: ✅
+- ML-KEM-768 (keygen, encrypt, decrypt, hybrid): ✅
+- Container format v5: ✅
+
+## 2026-12-19: Remaining Work
+- Complete circular records
+- Final diff review
+- Git commit, merge, push
