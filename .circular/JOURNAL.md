@@ -133,3 +133,12 @@
 - Version bumped 1.10.0 -> 1.11.0 (crypto fix + API container change).
 - Verification: 109 CLI + 37 API tests, ASan/UBSan clean, external C/C++
   consumers, CMake/Makefile builds.
+
+## 2026-12-20 — v1.11.0 delivery
+
+- Commit `1e855c9` pushed to origin/main (remote main = 1e855c9).
+- Annotated tag `v1.11.0` pushed and verified on remote.
+- GitHub Release v1.11.0 published (not draft/prerelease), 22 assets:
+  21 platform zips + SHA256SUMS. Remote asset checksum verified for
+  benc-linux-amd64.zip (OK against published SHA256SUMS).
+- Old v1.10.0 release left intact.
