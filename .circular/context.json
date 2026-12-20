@@ -1,0 +1,9 @@
+{
+  "repository": "ArdeshirV/benc",
+  "version": "1.11.0",
+  "branch": "main",
+  "last_release_tag": "v1.11.0",
+  "tests": { "cli": 109, "api": 40 },
+  "status": "hardening committed and pushed; follow-up release pending",
+  "next_action": "release follow-up fixes B-016..B-020 on all platforms"
+}
