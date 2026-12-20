@@ -163,3 +163,11 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 | External C consumer static + shared | ✅ |
 | External C++ consumer static + shared | ✅ |
 | CMake static/shared build, install, ctest | ✅ |
+
+
+## Second cycle (2026-12-20)
+
+- API suite now 40 checks (added v4-container compat, NULL+0 input, empty
+  container round trip).
+- CLI suite 109/109.
+- ASan+UBSan+leaks: API tests clean; full CLI suite clean.

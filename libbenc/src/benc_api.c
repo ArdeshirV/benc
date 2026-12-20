@@ -485,12 +485,21 @@ static int api_header_canonical(const api_header *h, sbuf *out)
         snprintf(size, sizeof size, "%llu", (unsigned long long)h->size);
     else
         snprintf(size, sizeof size, "-");
-    SB_FMT(out, "benc|%u|%s|%s|%s|%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%s||\n",
-           h->version, BENC_KDF_NAME, itsz, BENC_CIPHER_NAME, BENC_MAC_NAME,
-           cn, h->level, h->threads, h->archive ? "tar" : "file",
-           salt, nonce, name, size,
-           h->mode == 0 ? "password" : (h->mode == 1 ? "pq" : "hybrid"),
-           h->kem_alg == 1 ? "ml-kem-768" : "none");
+    if (h->version <= BENC_FMT_V4) {
+        /* v4 canonical layout: ver|kdf|iters|cipher|mac|comp|level|threads|
+         * input|salt|nonce|name|size */
+        SB_FMT(out, "benc|%u|%s|%s|%s|%s|%s|%d|%d|%s|%s|%s|%s|%s\n",
+               h->version, BENC_KDF_NAME, itsz, BENC_CIPHER_NAME, BENC_MAC_NAME,
+               cn, h->level, h->threads, h->archive ? "tar" : "file",
+               salt, nonce, name, size);
+    } else {
+        SB_FMT(out, "benc|%u|%s|%s|%s|%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%s||\n",
+               h->version, BENC_KDF_NAME, itsz, BENC_CIPHER_NAME, BENC_MAC_NAME,
+               cn, h->level, h->threads, h->archive ? "tar" : "file",
+               salt, nonce, name, size,
+               h->mode == 0 ? "password" : (h->mode == 1 ? "pq" : "hybrid"),
+               h->kem_alg == 1 ? "ml-kem-768" : "none");
+    }
     return 0;
 }
 
@@ -1010,8 +1019,9 @@ static benc_status api_encrypt_mem(const uint8_t *input, size_t input_len,
 
     if (api_validate_encrypt(input, input_len, opts, &st) != 0)
         return st;
-    if (input_len > (size_t)BENC_MAX_DECOMP) {
-        /* guard against accidental absurd input sizes */
+    if (input_len == 0) {
+        static const uint8_t empty[1];
+        input = empty;
     }
 
     comp = opts->compression;

@@ -511,7 +511,7 @@ target_link_libraries(myapp PRIVATE libbenc::libbenc)
 
 All functions are declared in the public headers under `include/benc/`:
 `benc.h` (core / memory API), `benc_codecs.h` (compression), `benc_kem.h`
-(ML-KEM-768), `benc_tar.h` (tar helpers), `benc_crypto.h` (primitives),
+(Kyber-768), `benc_tar.h` (tar helpers), `benc_crypto.h` (primitives),
 `benc_version.h` and `benc_export.h`.  Everything is C99, `extern "C"`-safe,
 and operates on explicit inputs/outputs with no hidden global state.
 
@@ -540,9 +540,9 @@ and operates on explicit inputs/outputs with no hidden global state.
 
 | Constant | Value | Description |
 | :--- | :--- | :--- |
-| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | ML-KEM-768 public key size |
-| `BENC_KEM_SECRET_KEY_LEN` | 2400 | ML-KEM-768 secret key size |
-| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | ML-KEM-768 ciphertext size |
+| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | Kyber-768 public key size |
+| `BENC_KEM_SECRET_KEY_LEN` | 2400 | Kyber-768 secret key size |
+| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | Kyber-768 ciphertext size |
 | `BENC_KEM_SHARED_SECRET_LEN` | 32 | shared secret size |
 | `BENC_UNLIMITED` | `UINT64_MAX` | no limit |
 
@@ -588,6 +588,7 @@ typedef int (*benc_progress_fn)(uint64_t done, uint64_t total, void *user);
 ### Memory API
 
 The memory API produces and consumes the **same BENC v5/v6 container format**
+(it also decrypts v4 text containers for backward compatibility)
 as the CLI, so files can be exchanged freely between the library and `benc`.
 
 ```c
@@ -652,6 +653,10 @@ benc_status benc_decrypt_string(const char *container, const char *password,
     benc_buf *out);
 ```
 
+Decompression is bounded: a single decompressed output buffer is capped at
+1 GiB (`BENC_DECODE_MAX` in `benc_codecs.c`), and growth arithmetic is
+overflow-checked, guarding against decompression bombs.
+
 ### Compression only (in memory, no temp files)
 
 ```c
@@ -671,7 +676,7 @@ benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* authenticate only, write nothing */
 ```
 
-### Keys (ML-KEM-768, `<benc/benc_kem.h>`)
+### Keys (Kyber-768, `<benc/benc_kem.h>`)
 
 ```c
 benc_kem *benc_kem_new(const char *alg);          /* "ml-kem-768" */
@@ -688,7 +693,11 @@ benc_status benc_kem_keygen(void *ctx, uint8_t pk[1184], uint8_t sk[2400]);
 benc_status benc_kem_fingerprint(const uint8_t pk[1184], char out_hex[17]);
 ```
 
-ML-KEM-768 is a key-encapsulation mechanism (KEM), not a digital signature.
+The backend is the pq-crystals **Kyber-768** reference implementation (round-3
+style).  The container tag and `BENC_KEM_ALG_NAME` are the historical string
+`"ml-kem-768"` for format compatibility, but the construction is **not**
+byte-compatible with the final FIPS 203 ML-KEM KDF.  A KEM is not a digital
+signature and provides no sender identity or non-repudiation.
 
 ### Utilities
 

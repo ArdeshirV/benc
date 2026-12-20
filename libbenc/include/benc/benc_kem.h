@@ -1,4 +1,4 @@
-/* benc_kem.h - post-quantum key encapsulation interface (ML-KEM-768)
+/* benc_kem.h - post-quantum key encapsulation interface (Kyber-768)
  *
  * This header isolates the post-quantum key encapsulation primitive behind a
  * small, backend-agnostic interface.  The core benc code (container format,
@@ -6,12 +6,17 @@
  * functions below.  That keeps it possible to support a different KEM
  * implementation later, or to build without any post-quantum support at all.
  *
- * The backend is the pq-crystals Kyber-768 reference implementation,
- * vendored under vendor/kyber (public domain / Apache-2.0) and wrapped by
- * benc_kem.c.  No external library is required.  Keys use the Kyber-768
- * encoding (pk 1184, sk 2400, ct 1088), which is the basis of ML-KEM-768 but
- * not byte-compatible with the final FIPS 203 KDF, so they are not
- * interchangeable with other ML-KEM implementations.
+ * The backend is the pq-crystals Kyber-768 reference implementation
+ * (round-3 style, vendored under vendor/kyber, public domain / Apache-2.0)
+ * wrapped by benc_kem.c.  No external library is required.  Keys use the
+ * Kyber-768 encoding (pk 1184, sk 2400, ct 1088).  This is the construction
+ * on which ML-KEM-768 is based, but it is NOT byte-compatible with the
+ * final FIPS 203 ML-KEM KDF, so keys are not interchangeable with other
+ * ML-KEM implementations.
+ *
+ * NOTE: the historical container tag and BENC_KEM_ALG_NAME are "ml-kem-768"
+ * for format compatibility; the actual algorithm is Kyber-768 as described
+ * above.  A KEM is not a digital signature and provides no sender identity.
  *
  * On 16-bit DOS the implementation is compiled out and the functions are
  * stubs; post-quantum commands are simply not offered and existing
@@ -29,7 +34,7 @@
 extern "C" {
 #endif
 
-/* Kyber-768 / ML-KEM-768 sizes. */
+/* Kyber-768 sizes (historical tag "ml-kem-768" kept for format compat). */
 #define BENC_KEM_ALG_NAME     "ml-kem-768"
 #define BENC_KEM_PUBLIC_KEY_LEN  1184
 #define BENC_KEM_SECRET_KEY_LEN  2400
@@ -64,7 +69,7 @@ BENC_API int benc_kem_decapsulate(benc_kem *kem,
                                 const uint8_t *ct, size_t ctlen,
                                 const uint8_t *sk, size_t sklen);
 
-/* Canonical lengths for ML-KEM-768. */
+/* Canonical lengths for Kyber-768. */
 #define BENC_KEM_PUBLIC_KEY_LEN_MAX  BENC_KEM_PUBLIC_KEY_LEN
 #define BENC_KEM_SECRET_KEY_LEN_MAX  BENC_KEM_SECRET_KEY_LEN
 #define BENC_KEM_CIPHERTEXT_LEN_MAX  BENC_KEM_CIPHERTEXT_LEN

@@ -504,6 +504,114 @@ static void test_buffer_release(void)
     CHECK("double benc_buf_free is safe", 1);
 }
 
+/* v4 (previous text format) container built by hand must decrypt through API */
+static void b64_enc(const uint8_t *in, size_t n, char *out)
+{
+    static const char alpha[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, o = 0;
+
+    for (; i + 3 <= n; i += 3, o += 4) {
+        uint32_t v = ((uint32_t)in[i] << 16) | ((uint32_t)in[i+1] << 8) | in[i+2];
+        out[o] = alpha[(v >> 18) & 63];
+        out[o+1] = alpha[(v >> 12) & 63];
+        out[o+2] = alpha[(v >> 6) & 63];
+        out[o+3] = alpha[v & 63];
+    }
+    if (n - i == 1) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        out[o] = alpha[(v >> 18) & 63];
+        out[o+1] = alpha[(v >> 12) & 63];
+        out[o+2] = '='; out[o+3] = '=';
+        o += 4;
+    } else if (n - i == 2) {
+        uint32_t v = ((uint32_t)in[i] << 16) | ((uint32_t)in[i+1] << 8);
+        out[o] = alpha[(v >> 18) & 63];
+        out[o+1] = alpha[(v >> 12) & 63];
+        out[o+2] = alpha[(v >> 6) & 63];
+        out[o+3] = '=';
+        o += 4;
+    }
+    out[o] = '\0';
+}
+
+static void test_v4_container_compat(void)
+{
+    static const uint8_t salt[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
+    static const uint8_t nonce[8] = { 8,9,10,11,12,13,14,15 };
+    static const uint8_t name[5] = { 'x', '.', 't', 'x', 't' };
+    static const uint8_t plain[5] = { 'h', 'e', 'l', 'l', 'o' };
+    char saltb[32], nonceb[32], nameb[32], canon[512];
+    uint8_t master[64], body[5 + 32], ct[5], mac[32];
+    char bodyb[128], full[2048];
+    benc_hmac_ctx h;
+    benc_chacha20_ctx cc;
+    benc_decrypt_opts dop;
+    benc_buf dec = BENC_BUF_INIT;
+
+    b64_enc(salt, 16, saltb);
+    b64_enc(nonce, 8, nonceb);
+    b64_enc(name, 5, nameb);
+
+    benc_pbkdf2_sha256((const uint8_t *)"pw", 2, salt, 16, 1000, master, 64, NULL);
+    memcpy(ct, plain, 5);
+    benc_chacha20_init(&cc, master, nonce);
+    benc_chacha20_xor(&cc, ct, 5);
+
+    snprintf(canon, sizeof canon,
+        "benc|4|PBKDF2-HMAC-SHA256|1000|ChaCha20|HMAC-SHA256|none|0|0|file|"
+        "%s|%s|%s|5\n", saltb, nonceb, nameb);
+
+    benc_hmac_init(&h, master + 32, 32);
+    benc_hmac_update(&h, canon, strlen(canon));
+    benc_hmac_update(&h, ct, 5);
+    benc_hmac_final(&h, mac);
+
+    memcpy(body, ct, 5);
+    memcpy(body + 5, mac, 32);
+    b64_enc(body, sizeof body, bodyb);
+
+    snprintf(full, sizeof full,
+        "-----BEGIN BENC FILE-----\n"
+        "Version: 4\nKDF: PBKDF2-HMAC-SHA256\nIterations: 1000\n"
+        "Cipher: ChaCha20\nMAC: HMAC-SHA256\nCompression: none\n"
+        "Compression-Level: 0\nCompression-Threads: 0\nInput: file\n"
+        "Salt: %s\nNonce: %s\nName: %s\nSize: 5\n"
+        "-----BEGIN BENC DATA-----\n%s\n"
+        "-----END BENC DATA-----\n-----END BENC FILE-----\n",
+        saltb, nonceb, nameb, bodyb);
+
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+    CHECK("v4 text container decrypts via API",
+          benc_decrypt((const uint8_t *)full, strlen(full), &dop, &dec, NULL) == BENC_OK &&
+          dec.len == 5 && memcmp(dec.data, "hello", 5) == 0);
+    benc_buf_free(&dec);
+}
+
+/* NULL pointer with zero length must behave like a valid empty input */
+static void test_null_zero_input(void)
+{
+    benc_encrypt_opts eo;
+    benc_decrypt_opts dop;
+    benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+    eo.iterations = 1000;
+    CHECK("NULL+0 input accepted as empty",
+          benc_encrypt(NULL, 0, &eo, &enc) == BENC_OK && enc.len > 0);
+    if (enc.len) {
+        benc_decrypt_opts_init(&dop);
+        dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+        CHECK("empty container decrypts to 0 bytes",
+              benc_decrypt(enc.data, enc.len, &dop, &dec, NULL) == BENC_OK &&
+              dec.len == 0);
+        benc_buf_free(&enc);
+        benc_buf_free(&dec);
+    }
+}
+
 int main(void)
 {
     printf("== benc library/API tests (version %s) ==\n", benc_version());
@@ -521,6 +629,8 @@ int main(void)
     test_args_and_options();
     test_strings_and_version();
     test_buffer_release();
+    test_v4_container_compat();
+    test_null_zero_input();
 
     printf("\n%d tests, %d failed\n", tests_run, tests_failed);
     return tests_failed ? 1 : 0;

@@ -217,20 +217,22 @@ BENC_API void benc_hmac_final(benc_hmac_ctx *h, uint8_t out[32])
 }
 
 /* PBKDF2-HMAC-SHA256 */
-BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
+BENC_API void benc_pbkdf2_sha256_progress(const uint8_t *pw, size_t pwlen,
                                   const uint8_t *salt, size_t saltlen,
                                   unsigned long iters, uint8_t *out, size_t outlen,
-                                  void *progress)
+                                  benc_pbkdf2_progress_fn cb, void *pctx)
 {
     benc_hmac_ctx base, h;
     uint32_t blk[16], u[8], t[8], st[8];
     uint8_t  tmp[32], ctr[4];
+    uint64_t total = (uint64_t)iters * ((outlen + 31) / 32), done = 0;
     uint32_t block = 1;
     size_t off = 0;
     int k;
 
-    (void)progress;
     benc_hmac_init(&base, pw, pwlen);
+    if (cb)
+        cb(pctx, 0, total);
 
     while (off < outlen) {
         unsigned long it;
@@ -266,7 +268,10 @@ BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
                 u[k] = st[k];
                 t[k] ^= st[k];
             }
+            if (cb && (it & 127u) == 0)
+                cb(pctx, done + it, total);
         }
+        done += iters;
         for (k = 0; k < 8; k++)
             put_be32(tmp + 4 * k, t[k]);
         if (take > 32)
@@ -275,6 +280,8 @@ BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
         off += take;
         block++;
     }
+    if (cb)
+        cb(pctx, total, total);
     benc_wipe(&base, sizeof base);
     benc_wipe(&h, sizeof h);
     benc_wipe(blk, sizeof blk);
@@ -282,6 +289,16 @@ BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
     benc_wipe(t, sizeof t);
     benc_wipe(st, sizeof st);
     benc_wipe(tmp, sizeof tmp);
+}
+
+BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
+                                  const uint8_t *salt, size_t saltlen,
+                                  unsigned long iters, uint8_t *out, size_t outlen,
+                                  void *progress)
+{
+    (void)progress;
+    benc_pbkdf2_sha256_progress(pw, pwlen, salt, saltlen, iters, out, outlen,
+                                NULL, NULL);
 }
 
 /* HKDF-SHA256 */

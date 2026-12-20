@@ -6,6 +6,41 @@
 #include <string.h>
 #include <stdint.h>
 
+/* Hard upper bound on the size of any single decompressed output buffer.
+ * Guards against decompression bombs and integer overflow in growth
+ * calculations (both decoders grow their output dynamically). */
+#ifndef BENC_DECODE_MAX
+#  define BENC_DECODE_MAX ((size_t)1024 * 1024 * 1024)   /* 1 GiB */
+#endif
+
+static int bc_grow(uint8_t **buf, size_t *cap, size_t need)
+{
+    size_t nc;
+    uint8_t *nb;
+
+    if (need > BENC_DECODE_MAX)
+        return -1;
+    if (need <= *cap)
+        return 0;
+    nc = *cap ? *cap : 4096;
+    while (nc < need) {
+        if (nc > (size_t)-1 / 2 || nc > BENC_DECODE_MAX)
+            return -1;
+        nc *= 2;
+    }
+    if (nc > BENC_DECODE_MAX)
+        nc = BENC_DECODE_MAX;
+    if (nc < need)
+        return -1;
+    nb = (uint8_t *)realloc(*buf, nc);
+    if (!nb)
+        return -1;
+    *buf = nb;
+    *cap = nc;
+    return 0;
+}
+
+
 /* ------------------------------------------------------------------ */
 /* file helpers                                                        */
 /* ------------------------------------------------------------------ */
@@ -770,23 +805,7 @@ out:
 
 static int bz_grow(uint8_t **buf, size_t *cap, size_t need)
 {
-    size_t nc;
-    uint8_t *nb;
-
-    if (need <= *cap)
-        return 0;
-    nc = *cap ? *cap : 4096;
-    while (nc < need) {
-        if (nc > (size_t)-1 / 2)
-            return -1;
-        nc *= 2;
-    }
-    nb = (uint8_t *)realloc(*buf, nc);
-    if (!nb)
-        return -1;
-    *buf = nb;
-    *cap = nc;
-    return 0;
+    return bc_grow(buf, cap, need);
 }
 
 static int bz_decode_block(const uint8_t *src, size_t src_len,
@@ -1850,12 +1869,10 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
             sz = (((uint32_t)in[ip] << 8) | in[ip + 1]) + 1;
             ip += 2;
             if (ip + sz > in_len || op + (size_t)sz > out_cap) {
-                size_t nc = op + (size_t)sz + 4096;
-                uint8_t *no = (uint8_t *)realloc(out, nc);
-                if (!no)
+                if (op > (size_t)-1 - (size_t)sz - 4096)
                     goto fail;
-                out = no;
-                out_cap = nc;
+                if (bc_grow(&out, &out_cap, op + (size_t)sz + 4096) != 0)
+                    goto fail;
             }
             memcpy(out + op, in + ip, sz);
             op += (size_t)sz;
@@ -1915,12 +1932,10 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                             sym = lzma_decode_literal(&rc, probs, state,
                                                       lit_pos, prev, mb);
                             if (op >= out_cap) {
-                                size_t nc = out_cap * 2 + usize;
-                                uint8_t *no = (uint8_t *)realloc(out, nc);
-                                if (!no)
+                                if (usize > (size_t)-1 - out_cap)
                                     goto fail;
-                                out = no;
-                                out_cap = nc;
+                                if (bc_grow(&out, &out_cap, out_cap * 2 + usize) != 0)
+                                    goto fail;
                             }
                             out[op] = sym;
                             op++;
@@ -1974,13 +1989,11 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                                         if (reps[0] > op)
                                             goto fail;
                                         if (op >= out_cap) {
-                                            size_t nc = out_cap * 2 + usize;
-                                            uint8_t *no =
-                                                (uint8_t *)realloc(out, nc);
-                                            if (!no)
+                                            if (usize > (size_t)-1 - out_cap)
                                                 goto fail;
-                                            out = no;
-                                            out_cap = nc;
+                                            if (bc_grow(&out, &out_cap,
+                                                        out_cap * 2 + usize) != 0)
+                                                goto fail;
                                         }
                                         out[op] = out[op - reps[0]];
                                         op++;
@@ -2012,12 +2025,10 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                             if (dist == 0 || dist > op)
                                 goto fail;
                             if (op + len > out_cap) {
-                                size_t nc = op + len + 4096;
-                                uint8_t *no = (uint8_t *)realloc(out, nc);
-                                if (!no)
+                                if (op > (size_t)-1 - len - 4096)
                                     goto fail;
-                                out = no;
-                                out_cap = nc;
+                                if (bc_grow(&out, &out_cap, op + len + 4096) != 0)
+                                    goto fail;
                             }
                             {
                                 uint32_t k;

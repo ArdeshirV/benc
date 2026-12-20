@@ -142,3 +142,15 @@
   21 platform zips + SHA256SUMS. Remote asset checksum verified for
   benc-linux-amd64.zip (OK against published SHA256SUMS).
 - Old v1.10.0 release left intact.
+
+
+## 2026-12-20 — second cycle (hardening, B-016 closed)
+
+- B-016 consolidated: benc.c duplicate SHA/HMAC/PBKDF2/HKDF replaced with
+  wrappers over benc_crypto.c; added progress-aware PBKDF2.
+- Found and fixed B-017: API could not decrypt v4 text containers (CLI could).
+- Found and fixed B-018: NULL+0 input with compression returned BENC_E_CODEC.
+- Found and fixed B-019: unbounded decompression growth; added 1 GiB cap +
+  overflow checks (bc_grow).
+- Clarified B-020 KEM identity (Kyber-768, not FIPS 203 ML-KEM).
+- Tests: CLI 109/109, API 40/40, ASan/UBSan clean.

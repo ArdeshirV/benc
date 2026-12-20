@@ -32,10 +32,16 @@ BENC_API void benc_hmac_update(benc_hmac_ctx *h, const void *data, size_t len);
 BENC_API void benc_hmac_final(benc_hmac_ctx *h, uint8_t out[32]);
 
 /* PBKDF2-HMAC-SHA256 */
+typedef void (*benc_pbkdf2_progress_fn)(void *ctx, uint64_t done, uint64_t total);
 BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
                                   const uint8_t *salt, size_t saltlen,
                                   unsigned long iters, uint8_t *out, size_t outlen,
                                   void *progress);
+/* Same derivation with an optional byte-progress callback. */
+BENC_API void benc_pbkdf2_sha256_progress(const uint8_t *pw, size_t pwlen,
+                                  const uint8_t *salt, size_t saltlen,
+                                  unsigned long iters, uint8_t *out, size_t outlen,
+                                  benc_pbkdf2_progress_fn cb, void *ctx);
 
 /* HKDF-SHA256 */
 BENC_API int benc_hkdf_sha256(const uint8_t *ikm, size_t ikm_len,

@@ -105,3 +105,11 @@ Complete implementation of libbenc public API enabling external C/C++ consumers 
 - FIX: CMake sources (benc_crypto.c), Kyber include path, output name libbenc
 - FIX: benc_selftest real KATs; status->exit code mapping; version consistency
 - DOC: README.md/README.fa.md API reference corrected
+
+
+## v1.11.0 follow-up hardening (unreleased)
+- B-016: consolidated duplicate crypto; CLI uses benc_crypto.c
+- B-017: API decrypts v4 text containers (backward compatible)
+- B-018: NULL+0 input accepted as empty (valid container)
+- B-019: bounded LZMA2/Zstd decompression (1 GiB cap, overflow checks)
+- B-020: clarified Kyber-768 vs ML-KEM naming in header/docs

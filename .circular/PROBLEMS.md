@@ -20,7 +20,7 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
 | B-013 | P2 | `benc_status_to_exit_code` mapping does not match documented CLI exit codes. | VERIFIED `benc_api.c:273-300` vs `benc.c:106-119`. | `libbenc/src/benc_api.c` | VERIFIED |
 | B-014 | P2 | README references non-existent `benc_fs.h` file API and unexported `benc_tar_read`/`benc_kem_encapsulate` API names; memory API format not documented. | VERIFIED by grep. | `README.md`, `README.fa.md` | VERIFIED |
 | B-015 | P2 | CMake `LIBBENC_VERSION_*`/SOVERSION stale; shared lib missing `benc_crypto.c`. | VERIFIED. | `CMakeLists.txt` | VERIFIED |
-| B-016 | P2 | Duplicate SHA-256/HMAC/PBKDF2/HKDF in `benc.c` and `benc_crypto.c` (identical results; maintenance risk). | VERIFIED. | `benc.c`, `benc_crypto.c` | DEFERRED |
+| B-016 | P2 | Duplicate SHA-256/HMAC/PBKDF2/HKDF in `benc.c` and `benc_crypto.c` (identical results; maintenance risk). | VERIFIED. | `benc.c`, `benc_crypto.c` | VERIFIED |
 
 ## Baseline (2026-12-20)
 
@@ -66,3 +66,26 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
 - **B-016** DEFERRED: duplicate SHA-256/HMAC/PBKDF2/HKDF remain in benc.c and
   benc_crypto.c; both produce identical KAT results; ChaCha20 was the divergent
   one and is now unified.
+
+
+## 2026-12-20 (second cycle) — further hardening
+
+- **B-016** FIXED+VERIFIED: removed duplicate SHA-256/HMAC/PBKDF2/HKDF from
+  `benc.c`; CLI now calls the canonical `benc_crypto.c` via thin wrappers
+  (added `benc_pbkdf2_sha256_progress` for the CLI progress bar). CLI 109/109,
+  API 40/40, KATs unchanged.
+- **B-017** FIXED+VERIFIED: memory API could not decrypt CLI v4 text containers
+  (canonical header always emitted the v5 18-field layout). `api_header_canonical`
+  now emits the v4 14-field layout for v4 and decrypts v4; regression test added.
+- **B-018** FIXED+VERIFIED: `benc_encrypt(NULL, 0, ...)` returned `BENC_E_CODEC`
+  with default/any compression. Zero-length input now normalised to a valid
+  empty buffer and produces a valid container; regression test added.
+- **B-019** FIXED+VERIFIED: LZMA2/Zstd decoders grew output without bound.
+  Added `bc_grow()` with a 1 GiB cap (`BENC_DECODE_MAX`) and overflow checks;
+  both decoders use it.
+- **B-020** FIXED: KEM identity clarified — vendored backend is pq-crystals
+  Kyber-768 (round-3), not FIPS 203 ML-KEM. Header/docs state this; the
+  historical `"ml-kem-768"` container tag is kept for format compatibility.
+  No signature/sender-auth claims.
+- Verification: CLI 109/109, API 40/40 (CTest), ASan+UBSan clean (API + full
+  CLI suite, leak detection on), Makefile + CMake builds clean.
