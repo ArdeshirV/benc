@@ -122,7 +122,7 @@ benc -t notes.pdf                         # force ASCII text container
 benc -n notes.pdf.bcb                    # restore the stored file name on decrypt
 ```
 
-**Post-quantum (container format version 5, tool version 1.10.0):**
+**Post-quantum (container format version 5, tool version 1.11.0):**
 
 ```console
 $ benc --keygen --output kem                     # generate a Kyber-768 key pair (kem.pub / kem.priv)
@@ -286,7 +286,7 @@ Size: <bytes or ->
   KMAC256) and are rejected by `parse_header` with an *unsupported key
   derivation function* error.
 - 📦 **Version 5** is the current container format written by tool version
-  **1.10.0**: it extends the version 4 field order with the post-quantum fields
+  **1.11.0**: it extends the version 4 field order with the post-quantum fields
   `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext`. Older version 1 and 4
   containers are still readable.
 - 📦 The body is the payload, encrypted, followed by a 32-byte tag, base64
@@ -325,7 +325,7 @@ codec, level or input kind invalidates the tag just like changing the salt.
 <a id="post-quantum-container-v5"></a>
 ## 🌌 Post-quantum container (version 5)
 
-Version **5** — written by tool version **1.10.0** — extends the version 4 header
+Version **5** — written by tool version **1.11.0** — extends the version 4 header
 with three post-quantum fields:
 
 ```text
@@ -509,8 +509,11 @@ target_link_libraries(myapp PRIVATE libbenc::libbenc)
 <a id="libbenc-api"></a>
 ## 📚 libbenc API Reference
 
-All functions are declared in `<benc/benc.h>` (and `<benc/benc_fs.h>` for
-filesystem helpers). Everything is C99, `extern "C"`-safe, and thread-safe.
+All functions are declared in the public headers under `include/benc/`:
+`benc.h` (core / memory API), `benc_codecs.h` (compression), `benc_kem.h`
+(ML-KEM-768), `benc_tar.h` (tar helpers), `benc_crypto.h` (primitives),
+`benc_version.h` and `benc_export.h`.  Everything is C99, `extern "C"`-safe,
+and operates on explicit inputs/outputs with no hidden global state.
 
 ### Status codes
 
@@ -523,13 +526,13 @@ filesystem helpers). Everything is C99, `extern "C"`-safe, and thread-safe.
 | `BENC_E_INPUT` | -4 | input unreadable |
 | `BENC_E_OUTPUT` | -5 | output not writable / exists without force |
 | `BENC_E_FORMAT` | -6 | not a benc container / malformed / truncated |
-| `BENC_E_UNSUPPORTED` | -7 | unsupported version / KDF / cipher / codec |
+| `BENC_E_UNSUPPORTED` | -7 | unsupported version / option / mode |
 | `BENC_E_NOMEM` | -8 | out of memory |
 | `BENC_E_PASSWORD` | -9 | missing / empty / too long password |
-| `BENC_E_CODEC` | -10 | (de)compression or tar failure |
+| `BENC_E_CODEC` | -10 | (de)compression failure |
 | `BENC_E_SELFTEST` | -11 | built-in self-test failure |
 | `BENC_E_CANCELLED` | -12 | cancelled by callback |
-| `BENC_E_LIMIT` | -13 | size / entry limit exceeded |
+| `BENC_E_LIMIT` | -13 | size / iteration limit exceeded |
 | `BENC_E_RANDOM` | -14 | entropy source unavailable |
 | `BENC_E_BUFFER_TOO_SMALL` | -15 | caller buffer too small |
 
@@ -537,9 +540,9 @@ filesystem helpers). Everything is C99, `extern "C"`-safe, and thread-safe.
 
 | Constant | Value | Description |
 | :--- | :--- | :--- |
-| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | Kyber-768 public key size |
-| `BENC_KEM_SECRET_KEY_LEN` | 2400 | Kyber-768 secret key size |
-| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | Kyber-768 ciphertext size |
+| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | ML-KEM-768 public key size |
+| `BENC_KEM_SECRET_KEY_LEN` | 2400 | ML-KEM-768 secret key size |
+| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | ML-KEM-768 ciphertext size |
 | `BENC_KEM_SHARED_SECRET_LEN` | 32 | shared secret size |
 | `BENC_UNLIMITED` | `UINT64_MAX` | no limit |
 
@@ -560,7 +563,7 @@ typedef struct benc_buf {
 } benc_buf;
 #define BENC_BUF_INIT {0,0,0,0,0}
 
-typedef struct benc_env {          /* allocator + randomness (all optional) */
+typedef struct benc_env {          /* allocator/randomness override */
     uint32_t struct_size, flags;
     void *(*alloc)(void*, size_t);
     void *(*realloc)(void*, void*, size_t, size_t);
@@ -570,33 +573,48 @@ typedef struct benc_env {          /* allocator + randomness (all optional) */
     void *random_ctx;
 } benc_env;
 
-typedef struct benc_limits {       /* 0 = safe default, BENC_UNLIMITED = no limit */
+typedef struct benc_limits {
     uint32_t struct_size, flags;
-    uint64_t max_input_bytes;     /* default 1 GiB */
-    uint64_t max_output_bytes;    /* default 1 GiB (decompression-bomb guard) */
-    uint32_t max_iterations;      /* default 10,000,000 */
-    uint32_t max_tar_entries;     /* default 1,000,000 */
-    uint32_t max_path_len;        /* default 4096 */
+    uint64_t max_input_bytes;
+    uint64_t max_output_bytes;
+    uint32_t max_iterations;
+    uint32_t max_tar_entries;
+    uint32_t max_path_len;
 } benc_limits;
 
 typedef int (*benc_progress_fn)(uint64_t done, uint64_t total, void *user);
-/* non-zero return cancels the operation (BENC_E_CANCELLED) */
 ```
 
-### One-shot RAM API
+### Memory API
+
+The memory API produces and consumes the **same BENC v5/v6 container format**
+as the CLI, so files can be exchanged freely between the library and `benc`.
 
 ```c
 benc_status benc_encrypt(const uint8_t *in, size_t in_len,
                         const benc_encrypt_opts *opts, benc_buf *out);
 benc_status benc_decrypt(const uint8_t *in, size_t in_len,
-                        const benc_decrypt_opts *opts, benc_buf *out, void *info);
+                        const benc_decrypt_opts *opts, benc_buf *out, benc_info *info);
 size_t      benc_encrypt_bound(size_t in_len, const benc_encrypt_opts *opts);
 benc_status benc_encrypt_into(const uint8_t *in, size_t in_len,
     const benc_encrypt_opts *opts, uint8_t *out, size_t out_cap, size_t *out_len);
 benc_status benc_decrypt_into(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts, uint8_t *out, size_t out_cap,
-    size_t *out_len, void *info);
+    size_t *out_len, benc_info *info);
 ```
+
+Ownership: `benc_encrypt()`/`benc_decrypt()` return a `benc_buf` whose `data`
+is allocated by the library and must be released with `benc_buf_free()` (or
+`benc_buf_free_secure()` to wipe first).  Custom allocators may be supplied via
+`benc_buf.free_fn`.  `benc_buf_free()` is safe to call on a zeroed buffer and
+resets the structure to `BENC_BUF_INIT`.
+
+Implemented options: password, iterations, compression (none/lzma2/zstd),
+level, threads, format (binary/text), stored `name`, and `limits`.
+KEM/PQ and hybrid modes are **not** implemented by the memory API and return
+`BENC_E_UNSUPPORTED`; use the CLI (`--kem` / `--key`) for post-quantum modes.
+Custom allocators (`benc_env->alloc/free`) are also not yet supported and
+return `BENC_E_UNSUPPORTED`.
 
 ### Options
 
@@ -606,7 +624,7 @@ typedef struct benc_encrypt_opts {
     const benc_env    *env;
     const benc_limits *limits;
     const uint8_t *password;  size_t password_len;
-    uint32_t iterations;               /* 0 = 210000 */
+    uint32_t iterations;               /* default 210000 */
     benc_comp compression;  int32_t level;  int32_t threads;
     benc_format format;  benc_mode mode;
     const uint8_t *kem_public_key;  size_t kem_public_key_len;
@@ -627,50 +645,50 @@ typedef struct benc_decrypt_opts {
 ### String convenience
 
 ```c
+/* Both always use a text container; output is NUL-terminated. */
 benc_status benc_encrypt_string(const char *plaintext, const char *password,
-    const benc_encrypt_opts *opts, benc_buf *out);   /* always emits text container */
+    const benc_encrypt_opts *opts, benc_buf *out);
 benc_status benc_decrypt_string(const char *container, const char *password,
     benc_buf *out);
 ```
 
-### Compression only
+### Compression only (in memory, no temp files)
 
 ```c
-benc_status benc_compress(const void *env, int comp, int level, int threads,
-    const uint8_t *in, size_t in_len, benc_buf *out, void *limits,
+benc_status benc_compress(void *ctx, int codec, int level, int threads,
+    const uint8_t *in, size_t in_len, benc_buf *out, void *progress_ctx,
     benc_progress_fn progress, void *user);
-benc_status benc_decompress(const void *env, int comp,
-    const uint8_t *in, size_t in_len, benc_buf *out, void *limits,
+benc_status benc_decompress(void *ctx, int codec,
+    const uint8_t *in, size_t in_len, benc_buf *out, void *progress_ctx,
     benc_progress_fn progress, void *user);
 ```
 
 ### Inspection
 
 ```c
-benc_status benc_container_info(const uint8_t *in, size_t in_len, void *info);
+benc_status benc_container_info(const uint8_t *in, size_t in_len, benc_info *info);
 benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* authenticate only, write nothing */
 ```
 
-### Tar in RAM
+### Keys (ML-KEM-768, `<benc/benc_kem.h>`)
 
 ```c
-benc_status benc_tar_read(const void *env, const uint8_t *tar, size_t len,
-    int (*visit)(const void*, void*), void *user, void *limits);
+benc_kem *benc_kem_new(const char *alg);          /* "ml-kem-768" */
+void      benc_kem_free(benc_kem *kem);
+int benc_kem_keypair(benc_kem *kem, uint8_t *pk, size_t *pklen,
+                     uint8_t *sk, size_t *sklen);
+int benc_kem_encapsulate(benc_kem *kem, uint8_t *ct, size_t *ctlen,
+                         uint8_t *ss, size_t *sslen,
+                         const uint8_t *pk, size_t pklen);
+int benc_kem_decapsulate(benc_kem *kem, uint8_t *ss, size_t *sslen,
+                         const uint8_t *ct, size_t ctlen,
+                         const uint8_t *sk, size_t sklen);
+benc_status benc_kem_keygen(void *ctx, uint8_t pk[1184], uint8_t sk[2400]);
+benc_status benc_kem_fingerprint(const uint8_t pk[1184], char out_hex[17]);
 ```
 
-### Keys
-
-```c
-benc_status benc_kem_keygen(const void *env,
-    uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN], uint8_t sk[BENC_KEM_SECRET_KEY_LEN]);
-benc_status benc_kem_encapsulate(const void *env, uint8_t *ct, size_t *ctlen,
-    uint8_t *ss, size_t *sslen, const uint8_t *pk, size_t pklen);
-benc_status benc_kem_decapsulate(const void *env, uint8_t *ss, size_t *sslen,
-    const uint8_t *ct, size_t ctlen, const uint8_t *sk, size_t sklen);
-benc_status benc_kem_fingerprint(const uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN],
-    char out_hex[17]);
-```
+ML-KEM-768 is a key-encapsulation mechanism (KEM), not a digital signature.
 
 ### Utilities
 
@@ -680,7 +698,7 @@ void        benc_zeroize(void *p, size_t n);
 const char *benc_version(void);
 uint32_t    benc_abi_version(void);
 const char *benc_strerror(benc_status s);
-int         benc_status_to_exit_code(benc_status s, int cancelled_by_signal);
+int         benc_status_to_exit_code(benc_status s, int is_cli);
 const char *benc_license(void);
 void        benc_buf_free(benc_buf *b);
 void        benc_buf_free_secure(benc_buf *b);
@@ -690,18 +708,12 @@ void        benc_encrypt_opts_init(benc_encrypt_opts *o);
 void        benc_decrypt_opts_init(benc_decrypt_opts *o);
 ```
 
-### Filesystem module (`benc_fs.h`, `WITH_FS=1`)
+### File and directory operations
 
-```c
-benc_status benc_encrypt_file(const char *in, const char *out,
-    const benc_encrypt_opts *opts, const void *fs_opts);
-benc_status benc_decrypt_file(const char *in, const char *out,
-    const benc_decrypt_opts *opts, const void *fs_opts);
-benc_status benc_encrypt_dir(const char *dir, const char *out,
-    const benc_encrypt_opts *opts, const void *fs_opts);
-benc_status benc_decrypt_dir(const char *in, const char *dest,
-    const benc_decrypt_opts *opts, const void *fs_opts);
-```
+File and directory encryption are provided by the `benc` CLI (which links
+against the same `libbenc` code and uses the same container format).  There is
+no separate `benc_fs.h` file API in the library: use the CLI for path-based
+operations, or the memory API plus your own file I/O.
 
 ### Environment variables
 
@@ -711,8 +723,6 @@ benc_status benc_decrypt_dir(const char *in, const char *dest,
 | `BENC_TMPDIR` | staging directory for temp files |
 | `BENC_THREADS` | worker threads for compression |
 | `NO_COLOR` | disable color/progress output |
-
----
 
 ---
 

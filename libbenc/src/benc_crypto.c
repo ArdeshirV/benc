@@ -225,11 +225,11 @@ BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
     benc_hmac_ctx base, h;
     uint32_t blk[16], u[8], t[8], st[8];
     uint8_t  tmp[32], ctr[4];
-    uint64_t total = (uint64_t)iters * ((outlen + 31) / 32), done = 0;
     uint32_t block = 1;
     size_t off = 0;
     int k;
 
+    (void)progress;
     benc_hmac_init(&base, pw, pwlen);
 
     while (off < outlen) {
@@ -267,8 +267,6 @@ BENC_API void benc_pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
                 t[k] ^= st[k];
             }
         }
-        done += iters;
-
         for (k = 0; k < 8; k++)
             put_be32(tmp + 4 * k, t[k]);
         if (take > 32)
@@ -346,7 +344,7 @@ static uint32_t le32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static void chacha20_block(uint32_t out[16], const uint32_t in[16])
+BENC_API void benc_chacha20_block(uint32_t out[16], const uint32_t in[16])
 {
     uint32_t x0 = in[0], x1 = in[1], x2 = in[2], x3 = in[3];
     uint32_t x4 = in[4], x5 = in[5], x6 = in[6], x7 = in[7];
@@ -392,33 +390,46 @@ BENC_API void benc_chacha20_xor(benc_chacha20_ctx *c, uint8_t *d, size_t n)
     uint32_t x[16];
     int i;
 
+    /* partial keystream buffer first */
     while (n && c->pos < 64) {
         *d++ ^= c->ks[c->pos++];
         n--;
     }
+    /* full blocks: encrypt directly from the state words */
     while (n >= 64) {
-        chacha20_block(x, c->st);
+        benc_chacha20_block(x, c->st);
         c->st[12]++;
         if (c->st[12] == 0)
             c->st[13]++;
-        for (i = 0; i < 16; i++)
-            c->ks[i * 4] = (uint8_t)(x[i] >> 24);
-        for (i = 0; i < 16; i++)
-            c->ks[i * 4 + 1] = (uint8_t)((x[i] >> 16) & 0xff);
-        for (i = 0; i < 16; i++)
-            c->ks[i * 4 + 2] = (uint8_t)((x[i] >> 8) & 0xff);
-        for (i = 0; i < 16; i++)
-            c->ks[i * 4 + 3] = (uint8_t)(x[i] & 0xff);
-        for (i = 0; i < 64; i++)
-            d[i] ^= c->ks[i];
+        for (i = 0; i < 16; i++) {
+            uint32_t v = x[i];
+            d[4 * i + 0] ^= (uint8_t)(v & 0xff);
+            d[4 * i + 1] ^= (uint8_t)((v >> 8) & 0xff);
+            d[4 * i + 2] ^= (uint8_t)((v >> 16) & 0xff);
+            d[4 * i + 3] ^= (uint8_t)((v >> 24) & 0xff);
+        }
         d += 64;
         n -= 64;
         c->pos = 64;
     }
-    while (n) {
-        *d++ ^= c->ks[c->pos++];
-        n--;
+    /* final partial block: generate a fresh keystream block */
+    if (n) {
+        benc_chacha20_block(x, c->st);
+        c->st[12]++;
+        if (c->st[12] == 0)
+            c->st[13]++;
+        for (i = 0; i < 16; i++) {
+            uint32_t v = x[i];
+            c->ks[4 * i + 0] = (uint8_t)(v & 0xff);
+            c->ks[4 * i + 1] = (uint8_t)((v >> 8) & 0xff);
+            c->ks[4 * i + 2] = (uint8_t)((v >> 16) & 0xff);
+            c->ks[4 * i + 3] = (uint8_t)((v >> 24) & 0xff);
+        }
+        c->pos = 0;
+        while (n--)
+            *d++ ^= c->ks[c->pos++];
     }
+    benc_wipe(x, sizeof x);
 }
 
 /* Constant-time comparison */

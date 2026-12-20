@@ -119,6 +119,7 @@ BENC_API benc_status benc_decrypt(const uint8_t*, size_t, const benc_decrypt_opt
 BENC_API size_t benc_encrypt_bound(size_t, const benc_encrypt_opts*);
 BENC_API benc_status benc_encrypt_into(const uint8_t*, size_t, const benc_encrypt_opts*, uint8_t*, size_t, size_t*);
 BENC_API benc_status benc_decrypt_into(const uint8_t*, size_t, const benc_decrypt_opts*, uint8_t*, size_t, size_t*, benc_info*);
+/* String helpers always use a text container; output is NUL-terminated. */
 BENC_API benc_status benc_encrypt_string(const char*, const char*, const benc_encrypt_opts*, benc_buf*);
 BENC_API benc_status benc_decrypt_string(const char*, const char*, benc_buf*);
 BENC_API benc_status benc_compress(void*, int, int, int, const uint8_t*, size_t, benc_buf*, void*, benc_progress_fn, void*);

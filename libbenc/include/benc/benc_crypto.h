@@ -50,6 +50,7 @@ typedef struct {
     size_t   pos;
 } benc_chacha20_ctx;
 
+BENC_API void benc_chacha20_block(uint32_t out[16], const uint32_t in[16]);
 BENC_API void benc_chacha20_init(benc_chacha20_ctx *c, const uint8_t key[32], const uint8_t nonce[8]);
 BENC_API void benc_chacha20_xor(benc_chacha20_ctx *c, uint8_t *d, size_t n);
 

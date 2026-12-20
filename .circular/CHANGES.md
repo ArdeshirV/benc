@@ -93,3 +93,15 @@ Complete implementation of libbenc public API enabling external C/C++ consumers 
 - C and C++ external consumer examples compile, link, and run successfully
 - Library symbols properly exported (verified via nm)
 - Installation works independently of source tree
+
+## v1.11.0
+- FIX: ChaCha20 partial-block OOB read + big-endian keystream (benc_crypto.c)
+- FIX: PBKDF2 64-byte output written into 32-byte buffer (benc_api.c)
+- FIX: benc_buf_free / benc_buf_free_secure leaks
+- CHG: memory API uses real BENC v5/v6 container (CLI interoperable)
+- CHG: single canonical ChaCha20 for CLI and library
+- ADD: in-memory codecs + benc_*_mem APIs; benc_compress/decompress use them
+- ADD: tests/api_tests.c (37) + tests/CMakeLists.txt (CTest)
+- FIX: CMake sources (benc_crypto.c), Kyber include path, output name libbenc
+- FIX: benc_selftest real KATs; status->exit code mapping; version consistency
+- DOC: README.md/README.fa.md API reference corrected

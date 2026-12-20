@@ -97,7 +97,7 @@ SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_ta
 
 OBJS = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
 
-INCLUDES = -Iinclude -Iinclude/benc -Isrc
+INCLUDES = -Iinclude -Iinclude/benc -Isrc -Ivendor/kyber
 
 LIBRARY := $(DIST_DIR)/libbenc.a
 

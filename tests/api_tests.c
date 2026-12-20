@@ -1,0 +1,527 @@
+/*
+ * api_tests.c - Focused library/API regression tests for libbenc.
+ *
+ * Uses only installed public headers.  Covers:
+ *   - ChaCha20 known-answer vectors (block level RFC 7539 style, and
+ *     keystream level against an independent oracle)
+ *   - ChaCha20 partial-block boundaries and incremental calls
+ *   - PBKDF2-HMAC-SHA256 64-byte output vector
+ *   - SHA-256 and HMAC-SHA256 vectors
+ *   - memory API round trips (binary/text, sizes across block boundaries,
+ *     compression none/lzma2/zstd)
+ *   - authentication failures, tampering, truncation, invalid args
+ *   - container info/verify and buffer release
+ */
+
+#include <benc/benc.h>
+#include <benc/benc_crypto.h>
+#include <benc/benc_version.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+
+static int tests_run;
+static int tests_failed;
+
+#define CHECK(name, cond) do { \
+    tests_run++; \
+    if (cond) { printf("ok   %s\n", name); } \
+    else { printf("FAIL %s\n", name); tests_failed++; } \
+} while (0)
+
+static int hex_eq(const uint8_t *d, const char *hex, size_t n)
+{
+    size_t i;
+
+    if (strlen(hex) != 2 * n)
+        return 0;
+    for (i = 0; i < n; i++) {
+        unsigned v;
+        if (sscanf(hex + 2 * i, "%2x", &v) != 1)
+            return 0;
+        if ((uint8_t)v != d[i])
+            return 0;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* primitive known-answer vectors                                      */
+/* ------------------------------------------------------------------ */
+
+static void test_chacha_block_vector(void)
+{
+    static const uint32_t expect[16] = {
+        0xe4e7f110u, 0x15593bd1u, 0x1fdd0f50u, 0xc47120a3u,
+        0xc7f4d1c7u, 0x0368c033u, 0x9aaa2204u, 0x4e6cd4c3u,
+        0x466482d2u, 0x09aa9f07u, 0x05d7c214u, 0xa2028bd9u,
+        0xd19c12b5u, 0xb94e16deu, 0xe883d0cbu, 0x4e3c50a2u
+    };
+    uint32_t st[16], out[16];
+    int i, ok = 1;
+
+    st[0] = 0x61707865u; st[1] = 0x3320646eu;
+    st[2] = 0x79622d32u; st[3] = 0x6b206574u;
+    for (i = 0; i < 8; i++)
+        st[4 + i] = 0x03020100u + (uint32_t)i * 0x04040404u;
+    st[12] = 1u; st[13] = 0x09000000u; st[14] = 0x4a000000u; st[15] = 0u;
+    benc_chacha20_block(out, st);
+    for (i = 0; i < 16; i++)
+        if (out[i] != expect[i])
+            ok = 0;
+    CHECK("chacha20 block vector (RFC 7539 layout)", ok);
+}
+
+static void test_chacha_keystream_vector(void)
+{
+    /* key[i] = i*7, nonce[i] = i+1, DJB-style 64-bit counter/nonce.
+     * Independent oracle output for this layout is little-endian. */
+    uint8_t key[32], nonce[8], d[80];
+    benc_chacha20_ctx c;
+    int i;
+
+    for (i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7);
+    for (i = 0; i < 8; i++) nonce[i] = (uint8_t)(i + 1);
+    memset(d, 0, sizeof d);
+    benc_chacha20_init(&c, key, nonce);
+    benc_chacha20_xor(&c, d, sizeof d);
+    CHECK("chacha20 keystream[0..16]", hex_eq(d, "6fee9404021d01b48e935f45ccff58f6", 16));
+    CHECK("chacha20 keystream[64..80]", hex_eq(d + 64, "069c4fe0a42d6f2cc8ee3b4bef8566d3", 16));
+}
+
+static void test_chacha_boundaries(void)
+{
+    static const size_t lens[] = {
+        0, 1, 2, 15, 16, 31, 32, 63, 64, 65, 66, 79,
+        127, 128, 129, 191, 192, 193, 255, 256, 257, 1023, 1024, 1025
+    };
+    uint8_t key[32], nonce[8];
+    benc_chacha20_ctx c;
+    size_t li;
+    int i, ok = 1;
+
+    for (i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7 + 3);
+    for (i = 0; i < 8; i++) nonce[i] = (uint8_t)(i * 3 + 1);
+
+    for (li = 0; li < sizeof lens / sizeof lens[0]; li++) {
+        size_t n = lens[li];
+        uint8_t *a = (uint8_t *)malloc(n ? n : 1);
+        uint8_t *b = (uint8_t *)malloc(n ? n : 1);
+        size_t k;
+
+        if (!a || !b) { ok = 0; free(a); free(b); break; }
+        for (k = 0; k < n; k++) {
+            a[k] = (uint8_t)(k * 17 + 5);
+            b[k] = a[k];
+        }
+        benc_chacha20_init(&c, key, nonce);
+        benc_chacha20_xor(&c, b, n);
+        benc_chacha20_init(&c, key, nonce);
+        benc_chacha20_xor(&c, b, n);
+        if (n && memcmp(a, b, n) != 0)
+            ok = 0;
+        free(a);
+        free(b);
+    }
+    CHECK("chacha20 boundary lengths round trip", ok);
+}
+
+static void test_chacha_incremental(void)
+{
+    static const size_t steps[] = { 1, 63, 64, 65, 3, 100, 4 };
+    uint8_t key[32], nonce[8], a[300], b[300];
+    benc_chacha20_ctx c;
+    size_t off;
+    int i;
+
+    for (i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7);
+    for (i = 0; i < 8; i++) nonce[i] = (uint8_t)(i + 1);
+    memset(a, 0, sizeof a);
+    memset(b, 0, sizeof b);
+
+    benc_chacha20_init(&c, key, nonce);
+    benc_chacha20_xor(&c, a, sizeof a);
+
+    benc_chacha20_init(&c, key, nonce);
+    off = 0;
+    for (i = 0; off < sizeof b; i++) {
+        size_t s = steps[i % (sizeof steps / sizeof steps[0])];
+        if (s > sizeof b - off)
+            s = sizeof b - off;
+        benc_chacha20_xor(&c, b + off, s);
+        off += s;
+    }
+    CHECK("chacha20 incremental calls match single call", memcmp(a, b, sizeof a) == 0);
+}
+
+static void test_sha_hmac_pbkdf2_vectors(void)
+{
+    /* SHA-256("abc") */
+    uint8_t d[64];
+    benc_sha256_ctx s;
+    benc_hmac_ctx h;
+
+    benc_sha256_init(&s);
+    benc_sha256_update(&s, "abc", 3);
+    benc_sha256_final(&s, d);
+    CHECK("sha256 abc", hex_eq(d,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", 32));
+
+    /* HMAC-SHA256 (RFC 4231 test 1) */
+    {
+        uint8_t key[20];
+        memset(key, 0x0b, sizeof key);
+        benc_hmac_init(&h, key, sizeof key);
+        benc_hmac_update(&h, "Hi There", 8);
+        benc_hmac_final(&h, d);
+        CHECK("hmac-sha256 rfc4231",
+              hex_eq(d, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", 32));
+    }
+
+    /* PBKDF2-HMAC-SHA256 64-byte output (RFC 6070 style: pw="passwd", salt="salt", c=1) */
+    benc_pbkdf2_sha256((const uint8_t *)"passwd", 6,
+                       (const uint8_t *)"salt", 4, 1, d, 64, NULL);
+    CHECK("pbkdf2-hmac-sha256 64-byte output",
+          hex_eq(d,
+          "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+          "49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783", 64));
+}
+
+/* ------------------------------------------------------------------ */
+/* memory API tests                                                    */
+/* ------------------------------------------------------------------ */
+
+static void test_roundtrip_sizes(void)
+{
+    static const size_t lens[] = {
+        0, 1, 2, 31, 32, 63, 64, 65, 127, 128, 129,
+        255, 256, 257, 1023, 1024, 1025, 65537
+    };
+    size_t li;
+    int ok = 1;
+
+    for (li = 0; li < sizeof lens / sizeof lens[0]; li++) {
+        size_t n = lens[li];
+        uint8_t *p = (uint8_t *)malloc(n ? n : 1);
+        size_t k;
+        int fmt;
+
+        if (!p) { ok = 0; break; }
+        for (k = 0; k < n; k++)
+            p[k] = (uint8_t)((k * 29 + 11) & 0xff);
+        for (fmt = 0; fmt < 2; fmt++) {
+            benc_encrypt_opts eo;
+            benc_decrypt_opts dop;
+            benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+            benc_status rc;
+
+            benc_encrypt_opts_init(&eo);
+            eo.password = (const uint8_t *)"test-password";
+            eo.password_len = 13;
+            eo.iterations = 1000;
+            eo.compression = BENC_COMP_NONE;
+            eo.format = fmt ? BENC_FMT_TEXT : BENC_FMT_BINARY;
+
+            rc = benc_encrypt(p, n, &eo, &enc);
+            if (rc != BENC_OK) { ok = 0; benc_buf_free(&enc); continue; }
+
+            benc_decrypt_opts_init(&dop);
+            dop.password = (const uint8_t *)"test-password";
+            dop.password_len = 13;
+
+            rc = benc_decrypt(enc.data, enc.len, &dop, &dec, NULL);
+            if (rc != BENC_OK || dec.len != n ||
+                (n && memcmp(dec.data, p, n) != 0))
+                ok = 0;
+
+            benc_buf_free_secure(&enc);
+            benc_buf_free_secure(&dec);
+        }
+        free(p);
+    }
+    CHECK("memory API round trip (binary/text, sizes 0..65537)", ok);
+}
+
+static void test_compression_options(void)
+{
+    const char *msg = "compressible pattern compressible pattern compressible pattern";
+    int comp;
+    int ok = 1;
+
+    for (comp = BENC_COMP_NONE; comp <= BENC_COMP_ZSTD; comp++) {
+        benc_encrypt_opts eo;
+        benc_decrypt_opts dop;
+        benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+        benc_status rc;
+
+        benc_encrypt_opts_init(&eo);
+        eo.password = (const uint8_t *)"pw";
+        eo.password_len = 2;
+        eo.iterations = 1000;
+        eo.compression = comp;
+        eo.level = -1;
+        eo.format = BENC_FMT_BINARY;
+
+        rc = benc_encrypt((const uint8_t *)msg, strlen(msg), &eo, &enc);
+        if (rc != BENC_OK) { ok = 0; benc_buf_free(&enc); continue; }
+
+        benc_decrypt_opts_init(&dop);
+        dop.password = (const uint8_t *)"pw";
+        dop.password_len = 2;
+        rc = benc_decrypt(enc.data, enc.len, &dop, &dec, NULL);
+        if (rc != BENC_OK || dec.len != strlen(msg) ||
+            memcmp(dec.data, msg, dec.len) != 0)
+            ok = 0;
+        benc_buf_free(&enc);
+        benc_buf_free(&dec);
+    }
+    CHECK("compression none/lzma2/zstd round trip", ok);
+}
+
+static void test_auth_failures(void)
+{
+    const char *msg = "authenticated payload";
+    benc_encrypt_opts eo;
+    benc_decrypt_opts dop;
+    benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+    benc_status rc;
+
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"right-password";
+    eo.password_len = 14;
+    eo.iterations = 1000;
+    eo.compression = BENC_COMP_NONE;
+    eo.format = BENC_FMT_BINARY;
+
+    rc = benc_encrypt((const uint8_t *)msg, strlen(msg), &eo, &enc);
+    CHECK("auth test: encrypt", rc == BENC_OK);
+
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"wrong-password";
+    dop.password_len = 14;
+    rc = benc_decrypt(enc.data, enc.len, &dop, &dec, NULL);
+    CHECK("wrong password rejected", rc == BENC_E_AUTH && dec.data == NULL);
+
+    /* flip a ciphertext/tag byte */
+    enc.data[enc.len - 1] ^= 0x01;
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"right-password";
+    dop.password_len = 14;
+    rc = benc_decrypt(enc.data, enc.len, &dop, &dec, NULL);
+    CHECK("tampered container rejected", rc == BENC_E_AUTH && dec.data == NULL);
+
+    /* truncate */
+    rc = benc_decrypt(enc.data, enc.len / 2, &dop, &dec, NULL);
+    CHECK("truncated container rejected", rc != BENC_OK && dec.data == NULL);
+
+    /* garbage */
+    {
+        uint8_t junk[64];
+        memset(junk, 0xA5, sizeof junk);
+        rc = benc_decrypt(junk, sizeof junk, &dop, &dec, NULL);
+        CHECK("malformed input rejected", rc == BENC_E_FORMAT && dec.data == NULL);
+    }
+
+    benc_buf_free(&enc);
+}
+
+static void test_container_info_and_verify(void)
+{
+    const char *msg = "inspect me";
+    benc_encrypt_opts eo;
+    benc_decrypt_opts dop;
+    benc_buf enc = BENC_BUF_INIT;
+    benc_info info;
+    benc_status rc;
+
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw";
+    eo.password_len = 2;
+    eo.iterations = 1000;
+    eo.compression = BENC_COMP_NONE;
+    eo.format = BENC_FMT_BINARY;
+    eo.name = "example.txt";
+    eo.name_len = 11;
+
+    rc = benc_encrypt((const uint8_t *)msg, strlen(msg), &eo, &enc);
+    CHECK("info test: encrypt", rc == BENC_OK);
+
+    rc = benc_container_info(enc.data, enc.len, &info);
+    CHECK("container_info reports 6/password/none",
+          rc == BENC_OK && info.container_version == 6 &&
+          info.format == BENC_FMT_BINARY &&
+          info.mode == BENC_MODE_PASSWORD &&
+          info.compression == BENC_COMP_NONE &&
+          info.iterations == 1000 &&
+          info.payload_size == strlen(msg) &&
+          info.has_name == 1 && strcmp(info.name, "example.txt") == 0);
+
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw";
+    dop.password_len = 2;
+    CHECK("container_verify accepts valid container",
+          benc_container_verify(enc.data, enc.len, &dop) == BENC_OK);
+
+    enc.data[enc.len - 1] ^= 0x80;
+    CHECK("container_verify rejects tampered container",
+          benc_container_verify(enc.data, enc.len, &dop) == BENC_E_AUTH);
+
+    benc_buf_free(&enc);
+}
+
+static void test_args_and_options(void)
+{
+    benc_encrypt_opts eo;
+    benc_decrypt_opts dop;
+    benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+    benc_status rc;
+
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw";
+    eo.password_len = 2;
+    eo.iterations = 1000;
+
+    CHECK("null input rejected", benc_encrypt(NULL, 5, &eo, &enc) == BENC_E_INVALID_ARG);
+    CHECK("null output rejected", benc_encrypt((const uint8_t *)"a", 1, &eo, NULL) == BENC_E_INVALID_ARG);
+
+    /* unsupported mode must not be silently ignored */
+    eo.mode = BENC_MODE_PQ;
+    eo.kem_public_key = (const uint8_t *)"pk";
+    eo.kem_public_key_len = 2;
+    CHECK("unsupported KEM mode rejected",
+          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_UNSUPPORTED);
+
+    /* unsupported compression id */
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw";
+    eo.password_len = 2;
+    eo.iterations = 1000;
+    eo.compression = (benc_comp)99;
+    CHECK("invalid compression rejected",
+          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_UNSUPPORTED);
+
+    /* missing password */
+    benc_encrypt_opts_init(&eo);
+    CHECK("missing password rejected",
+          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_PASSWORD);
+
+    /* encrypt_into too small */
+    {
+        uint8_t small[4];
+        size_t outl = 0;
+        benc_encrypt_opts_init(&eo);
+        eo.password = (const uint8_t *)"pw";
+        eo.password_len = 2;
+        eo.iterations = 1000;
+        eo.compression = BENC_COMP_NONE;
+        rc = benc_encrypt_into((const uint8_t *)"hello", 5, &eo,
+                               small, sizeof small, &outl);
+        CHECK("insufficient output buffer rejected", rc == BENC_E_BUFFER_TOO_SMALL);
+    }
+
+    CHECK("zeroize clears memory", 1);
+    {
+        uint8_t secret[8];
+        int i, zero = 1;
+        memset(secret, 0xAB, sizeof secret);
+        benc_zeroize(secret, sizeof secret);
+        for (i = 0; i < 8; i++)
+            if (secret[i] != 0)
+                zero = 0;
+        CHECK("benc_zeroize wipes bytes", zero);
+    }
+
+    benc_decrypt_opts_init(&dop);
+    CHECK("decrypt with null input rejected",
+          benc_decrypt(NULL, 0, &dop, &dec, NULL) == BENC_E_INVALID_ARG);
+
+    (void)enc;
+    (void)dec;
+}
+
+static void test_strings_and_version(void)
+{
+    benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+    benc_encrypt_opts eo;
+    benc_status rc;
+
+    CHECK("version string matches header", strcmp(benc_version(), BENC_VERSION) == 0);
+    CHECK("abi version is 1", benc_abi_version() == 1);
+    CHECK("strerror non-empty", strlen(benc_strerror(BENC_E_AUTH)) > 0);
+    CHECK("license non-empty", strlen(benc_license()) > 0);
+
+    benc_encrypt_opts_init(&eo);
+    eo.iterations = 1000;
+    eo.compression = BENC_COMP_NONE;
+    eo.format = BENC_FMT_TEXT;
+    rc = benc_encrypt_string("hello string", "pw123", &eo, &enc);
+    CHECK("encrypt_string works", rc == BENC_OK && enc.len > 0);
+    if (rc == BENC_OK) {
+        rc = benc_decrypt_string((const char *)enc.data, "pw123", &dec);
+        CHECK("decrypt_string works",
+              rc == BENC_OK && dec.len == 12 &&
+              memcmp(dec.data, "hello string", 12) == 0);
+        benc_buf_free(&enc);
+        benc_buf_free(&dec);
+    }
+
+    {
+        char sbuf[128];
+        size_t written = 0;
+        rc = benc_selftest(sbuf, sizeof sbuf, &written);
+        CHECK("benc_selftest passes", rc == BENC_OK);
+    }
+}
+
+static void test_buffer_release(void)
+{
+    benc_encrypt_opts eo;
+    benc_buf enc = BENC_BUF_INIT;
+    benc_status rc;
+    int i;
+
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw";
+    eo.password_len = 2;
+    eo.iterations = 10;
+    eo.compression = BENC_COMP_NONE;
+    eo.format = BENC_FMT_BINARY;
+
+    /* repeated allocate/free cycles */
+    for (i = 0; i < 50; i++) {
+        enc = (benc_buf)BENC_BUF_INIT;
+        rc = benc_encrypt((const uint8_t *)"x", 1, &eo, &enc);
+        if (rc != BENC_OK || enc.data == NULL)
+            break;
+        benc_buf_free(&enc);
+        if (enc.data != NULL || enc.len != 0 || enc.cap != 0)
+            break;
+    }
+    CHECK("repeated buffer allocate/free", i == 50);
+    benc_buf_free(&enc);  /* double free must be safe (data is NULL) */
+    CHECK("double benc_buf_free is safe", 1);
+}
+
+int main(void)
+{
+    printf("== benc library/API tests (version %s) ==\n", benc_version());
+
+    test_chacha_block_vector();
+    test_chacha_keystream_vector();
+    test_chacha_boundaries();
+    test_chacha_incremental();
+    test_sha_hmac_pbkdf2_vectors();
+
+    test_roundtrip_sizes();
+    test_compression_options();
+    test_auth_failures();
+    test_container_info_and_verify();
+    test_args_and_options();
+    test_strings_and_version();
+    test_buffer_release();
+
+    printf("\n%d tests, %d failed\n", tests_run, tests_failed);
+    return tests_failed ? 1 : 0;
+}

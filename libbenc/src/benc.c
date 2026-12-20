@@ -53,13 +53,14 @@
 #include "benc/benc_codecs.h"
 #include "benc/benc_tar.h"
 #include "benc/benc_kem.h"
+#include "benc/benc_crypto.h"
+#include "benc/benc_version.h"
 
 /* ------------------------------------------------------------------ */
 /* constants                                                           */
 /* ------------------------------------------------------------------ */
 
 #define BENC_NAME         "benc"
-#define BENC_VERSION      "1.9.5"
 #define BENC_FMT_VERSION  5u          /* what new containers are written as */
 #define BENC_FMT_V4       4u          /* previous container format */
 #define BENC_FMT_LEGACY   1u          /* oldest container still readable    */
@@ -900,118 +901,20 @@ static int ct_equal(const uint8_t *a, const uint8_t *b, size_t n)
 }
 
 /* ------------------------------------------------------------------ */
-/* ChaCha20                                                            */
+/* ChaCha20 (single canonical implementation in benc_crypto.c)         */
 /* ------------------------------------------------------------------ */
 
-#define ROTL32(v, n) (((v) << (n)) | ((v) >> (32 - (n))))
-#define QR(a, b, c, d)                                  \
-    do {                                                \
-        a += b; d ^= a; d = ROTL32(d, 16);              \
-        c += d; b ^= c; b = ROTL32(b, 12);              \
-        a += b; d ^= a; d = ROTL32(d, 8);               \
-        c += d; b ^= c; b = ROTL32(b, 7);               \
-    } while (0)
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static void put_le32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static void chacha20_block(uint32_t out[16], const uint32_t in[16])
-{
-    uint32_t x0 = in[0], x1 = in[1], x2 = in[2], x3 = in[3];
-    uint32_t x4 = in[4], x5 = in[5], x6 = in[6], x7 = in[7];
-    uint32_t x8 = in[8], x9 = in[9], x10 = in[10], x11 = in[11];
-    uint32_t x12 = in[12], x13 = in[13], x14 = in[14], x15 = in[15];
-    int i;
-
-    for (i = 0; i < 10; i++) {
-        QR(x0, x4, x8,  x12);
-        QR(x1, x5, x9,  x13);
-        QR(x2, x6, x10, x14);
-        QR(x3, x7, x11, x15);
-        QR(x0, x5, x10, x15);
-        QR(x1, x6, x11, x12);
-        QR(x2, x7, x8,  x13);
-        QR(x3, x4, x9,  x14);
-    }
-    out[0] = x0 + in[0];   out[1] = x1 + in[1];   out[2] = x2 + in[2];
-    out[3] = x3 + in[3];   out[4] = x4 + in[4];   out[5] = x5 + in[5];
-    out[6] = x6 + in[6];   out[7] = x7 + in[7];   out[8] = x8 + in[8];
-    out[9] = x9 + in[9];   out[10] = x10 + in[10]; out[11] = x11 + in[11];
-    out[12] = x12 + in[12]; out[13] = x13 + in[13]; out[14] = x14 + in[14];
-    out[15] = x15 + in[15];
-}
-
-typedef struct {
-    uint32_t st[16];
-    uint8_t  ks[64];
-    size_t   pos;            /* 64 = keystream buffer empty */
-} chacha20_ctx;
+typedef benc_chacha20_ctx chacha20_ctx;
 
 static void chacha20_init(chacha20_ctx *c, const uint8_t key[32],
                           const uint8_t nonce[8])
 {
-    int i;
-
-    c->st[0] = 0x61707865u; c->st[1] = 0x3320646eu;
-    c->st[2] = 0x79622d32u; c->st[3] = 0x6b206574u;
-    for (i = 0; i < 8; i++)
-        c->st[4 + i] = le32(key + 4 * i);
-    c->st[12] = 0;
-    c->st[13] = 0;
-    c->st[14] = le32(nonce);
-    c->st[15] = le32(nonce + 4);
-    c->pos = 64;
-}
-
-static void chacha20_advance(chacha20_ctx *c)
-{
-    if (++c->st[12] == 0)
-        ++c->st[13];
+    benc_chacha20_init(c, key, nonce);
 }
 
 static void chacha20_xor(chacha20_ctx *c, uint8_t *d, size_t n)
 {
-    uint32_t x[16];
-    int i;
-
-    while (n && c->pos < 64) {
-        *d++ ^= c->ks[c->pos++];
-        n--;
-    }
-    while (n >= 64) {
-        chacha20_block(x, c->st);
-        chacha20_advance(c);
-        {
-            uint32_t block[16];
-            memcpy(block, d, 64);
-            for (i = 0; i < 16; i++)
-                block[i] ^= x[i];
-            memcpy(d, block, 64);
-        }
-        d += 64;
-        n -= 64;
-    }
-    if (n) {
-        chacha20_block(x, c->st);
-        chacha20_advance(c);
-        for (i = 0; i < 16; i++)
-            put_le32(c->ks + 4 * i, x[i]);
-        c->pos = 0;
-        while (n--)
-            *d++ ^= c->ks[c->pos++];
-    }
-    benc_wipe(x, sizeof x);
+    benc_chacha20_xor(c, d, n);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4312,7 +4215,7 @@ static int run_selftest(void)
         for (i = 0; i < 8; i++)
             st[4 + i] = 0x03020100u + (uint32_t)i * 0x04040404u;
         st[12] = 1u; st[13] = 0x09000000u; st[14] = 0x4a000000u; st[15] = 0u;
-        chacha20_block(out, st);
+        benc_chacha20_block(out, st);
         for (i = 0; i < 16; i++)
             if (out[i] != expect[i])
                 ok = 0;

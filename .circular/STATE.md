@@ -1,11 +1,39 @@
 # BENC Project State
 
+## v1.11.0 — Critical crypto repair, API completion, verified release
+
+### Fixed in this cycle
+- B-001 P0 ChaCha20 partial-block OOB + big-endian keystream (benc_crypto.c)
+- B-002 P0 PBKDF2 64-byte write into 32-byte buffer (benc_api.c)
+- B-003 P0 benc_buf_free leak (benc_api.c)
+- B-004/B-005 P1 single canonical ChaCha20; real BENC v5/v6 container in memory API
+- B-006/B-007/B-008 P1 CMake sources (benc_crypto.c), Kyber include, CTest integration
+- B-009 P1 in-memory compression (no fixed /tmp paths)
+- B-010/B-011/B-012/B-013/B-014/B-015 P1/P2 options, selftest, versions, exit codes, docs
+
+### Verification (2026-12-20)
+- CLI suite 109/109 (native Linux x86_64)
+- API/CTest suite 37/37
+- KAT: ChaCha20 block+keystream, SHA-256, HMAC-SHA256, PBKDF2 64-byte
+- CLI<->API interop verified both directions (binary/text, none/lzma2/zstd)
+- ASan+UBSan (leak detection) clean on API tests + full CLI suite
+- External C/C++ consumers via find_package (static & shared) run OK
+- CMake static/shared build+install+ctest OK; Makefile OK
+- Cross builds compile-verified only (not runtime-tested)
+
+### Remaining limitations
+- B-016 DEFERRED: duplicated SHA/HMAC/PBKDF2/HKDF code (identical KATs)
+- Memory API: PQ/hybrid + custom allocator -> BENC_E_UNSUPPORTED (CLI supports PQ)
+- Cross-compiled artifacts not runtime-tested
+
+### Previous state (v1.10.0)
+
 ## Current Status: IMPLEMENTED AND VERIFIED
 
 ### Baseline (Initial Repository State)
 - **Commit**: cee78e8 (Update)
 - **Branch**: main (up to date with origin/main)
-- **Version**: 1.10.0
+- **Version**: 1.11.0
 - **Build System**: Makefile-based with cross-compilation support
 - **Test Suite**: 104 tests passing
 

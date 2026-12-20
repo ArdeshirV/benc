@@ -1,10 +1,23 @@
 # BENC Project Blockers
 
-## Current Blockers: NONE
+## Current Blockers: NONE (v1.11.0)
+
+All P0 issues resolved and VERIFIED. Remaining items are documented limitations.
+
+## Deferred / Limitations
+- B-016 (P2): duplicate SHA-256/HMAC/PBKDF2/HKDF in benc.c and benc_crypto.c
+  (identical outputs; ChaCha20, the divergent one, is now unified).
+- Memory API does not implement KEM/PQ/hybrid or custom allocators; returns
+  BENC_E_UNSUPPORTED. CLI supports PQ/hybrid.
+- Cross-compiled artifacts are compile-verified only.
+
+# BENC Project Blockers
+
 
 All critical path items have been completed. The library is functional and tested.
 
-## Resolved Blockers
+
+## Resolved Blockers (v1.10.0)
 
 ### 1. Corrupted Header Files (RESOLVED)
 **Issue**: `benc_export.h` and `benc_version.h` contained git error messages instead of actual content

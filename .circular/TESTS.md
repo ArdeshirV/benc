@@ -145,3 +145,21 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 4. Allocation failure handling not practically testable
 5. File permission errors not tested
 6. Concurrent use not tested (thread safety not guaranteed)
+
+## v1.11.0 Verification (2026-12-20)
+
+| Test | Result |
+|------|--------|
+| `tests/api_tests.c` (37 checks, CTest `benc_api`) | ✅ pass |
+| `tests/run_tests.sh` (109 checks, CTest `benc_cli_suite`) | ✅ pass |
+| ChaCha20 block vector (RFC 7539) | ✅ |
+| ChaCha20 keystream oracle `6fee9404…` / `069c4fe0…` | ✅ |
+| ChaCha20 boundaries 0..1025 + incremental 1,63,64,65,3,100,4 | ✅ |
+| SHA-256("abc"), HMAC RFC4231, PBKDF2 64-byte vector | ✅ |
+| API round trip sizes 0..65537 binary+text | ✅ |
+| Compression none/lzma2/zstd round trip + API/CLI interop | ✅ |
+| Wrong password / tampered / truncated / garbage rejected | ✅ |
+| ASan+UBSan API tests + CLI suite (detect_leaks=1) | ✅ clean |
+| External C consumer static + shared | ✅ |
+| External C++ consumer static + shared | ✅ |
+| CMake static/shared build, install, ctest | ✅ |

@@ -1,8 +1,11 @@
 /*
- * benc_api.c - Public API implementation for libbenc
+ * benc_api.c - Public C API implementation for libbenc.
  *
- * This file implements the public C API declared in benc.h by adapting
- * the internal implementation from benc.c and other modules.
+ * The memory API produces and consumes the same BENC container format as the
+ * CLI: text containers (version 5) and binary containers (version 6).  The
+ * construction is PBKDF2-HMAC-SHA256 -> ChaCha20 (64-bit nonce, 64-bit block
+ * counter) with HMAC-SHA256 encrypt-then-MAC over the canonical header and
+ * ciphertext.
  */
 
 #if !defined(_POSIX_C_SOURCE)
@@ -12,9 +15,9 @@
 #include "benc/benc.h"
 #include "benc/benc_platform.h"
 #include "benc/benc_codecs.h"
-#include "benc/benc_tar.h"
 #include "benc/benc_kem.h"
 #include "benc/benc_crypto.h"
+#include "benc/benc_version.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -22,18 +25,19 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Internal constants from benc.c */
-#define BENC_SALT_LEN  16
-#define BENC_NONCE_LEN 8
-#define BENC_KEY_LEN   32
-#define BENC_TAG_LEN   32
-#define BENC_MAX_NAME  255
-#define BENC_MAX_ITER  10000000UL
-#define BENC_DEFAULT_ITER 210000UL
+#define BENC_SALT_LEN      16
+#define BENC_NONCE_LEN     8
+#define BENC_KEY_LEN       32
+#define BENC_TAG_LEN       32
+#define BENC_MAX_NAME      255
+#define BENC_MAX_ITER      10000000UL
+#define BENC_DEFAULT_ITER  210000UL
+#define BENC_FMT_V4        4u
+#define BENC_FMT_V5        5u
+#define BENC_FMT_V6        6u
 
-#define BENC_B64_BLOCK 48
-#define BENC_B64_COLS  64
-#define BENC_CHUNK    (BENC_B64_BLOCK * 1024)
+#define BENC_B64_BLOCK     48
+#define BENC_MAX_DECOMP    (512u * 1024u * 1024u)
 
 #define BENC_BEGIN_FILE "-----BEGIN BENC FILE-----"
 #define BENC_END_FILE   "-----END BENC FILE-----"
@@ -42,95 +46,182 @@
 
 #define BENC_KDF_NAME     "PBKDF2-HMAC-SHA256"
 #define BENC_CIPHER_NAME  "ChaCha20"
+#define BENC_MAC_NAME     "HMAC-SHA256"
 
-/* Forward declarations of internal functions from benc.c */
+/* Provided by benc.c */
 extern int benc_random(uint8_t *buf, size_t len);
 extern void benc_wipe(void *p, size_t n);
-extern const char *benc_version(void);
-extern void b64_init(void);
 
-typedef struct {
-    uint32_t version;
-    uint32_t comp;
-    int32_t level;
-    int32_t threads;
-    uint32_t archive;
-    uint64_t iterations;
-    uint8_t salt[BENC_SALT_LEN];
-    uint8_t nonce[BENC_NONCE_LEN];
-    uint32_t name_len;
-    char name[BENC_MAX_NAME + 1];
-    uint8_t size_known;
-    uint64_t size;
-    uint32_t mode;
-    uint32_t kem_alg;
-    uint8_t kem_pub_key[1184];
-    size_t kem_pub_key_len;
-    uint8_t kem_ct[1088];
-    size_t kem_ct_len;
-} benc_header;
+/* ------------------------------------------------------------------ */
+/* small helpers                                                       */
+/* ------------------------------------------------------------------ */
 
-typedef struct {
-    const benc_env *env;
-    const benc_limits *limits;
-    const uint8_t *password;
-    size_t password_len;
-    uint32_t iterations;
-    int32_t compression;
-    int32_t level;
-    int32_t threads;
-    int32_t format;
-    int32_t mode;
-    const uint8_t *kem_public_key;
-    size_t kem_public_key_len;
-    const char *name;
-    size_t name_len;
-    int (*progress)(uint64_t, uint64_t, void*);
-    void *progress_user;
-} api_encrypt_opts;
-
-typedef struct {
-    const benc_env *env;
-    const benc_limits *limits;
-    const uint8_t *password;
-    size_t password_len;
-    const uint8_t *kem_secret_key;
-    size_t kem_secret_key_len;
-    int (*progress)(uint64_t, uint64_t, void*);
-    void *progress_user;
-} api_decrypt_opts;
-
-static void api_encrypt_opts_from_public(const benc_encrypt_opts *pub, api_encrypt_opts *priv)
+static uint32_t api_be32(const uint8_t *p)
 {
-    priv->env = pub->env;
-    priv->limits = pub->limits;
-    priv->password = pub->password;
-    priv->password_len = pub->password_len;
-    priv->iterations = pub->iterations;
-    priv->compression = pub->compression;
-    priv->level = pub->level;
-    priv->threads = pub->threads;
-    priv->format = pub->format;
-    priv->mode = pub->mode;
-    priv->kem_public_key = pub->kem_public_key;
-    priv->kem_public_key_len = pub->kem_public_key_len;
-    priv->name = pub->name;
-    priv->name_len = pub->name_len;
-    priv->progress = pub->progress;
-    priv->progress_user = pub->progress_user;
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
-static void api_decrypt_opts_from_public(const benc_decrypt_opts *pub, api_decrypt_opts *priv)
+static void api_put_be32(uint8_t *p, uint32_t v)
 {
-    priv->env = pub->env;
-    priv->limits = pub->limits;
-    priv->password = pub->password;
-    priv->password_len = pub->password_len;
-    priv->kem_secret_key = pub->kem_secret_key;
-    priv->kem_secret_key_len = pub->kem_secret_key_len;
-    priv->progress = pub->progress;
-    priv->progress_user = pub->progress_user;
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
 }
+
+static const char b64_alpha[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static int api_b64_encode(const uint8_t *d, size_t n, char *out, size_t cap)
+{
+    size_t i = 0, o = 0;
+
+    if (cap < 4 * ((n + 2) / 3) + 1)
+        return -1;
+    for (; i + 3 <= n; i += 3, o += 4) {
+        uint32_t v = ((uint32_t)d[i] << 16) | ((uint32_t)d[i + 1] << 8) | d[i + 2];
+        out[o]     = b64_alpha[(v >> 18) & 63];
+        out[o + 1] = b64_alpha[(v >> 12) & 63];
+        out[o + 2] = b64_alpha[(v >> 6) & 63];
+        out[o + 3] = b64_alpha[v & 63];
+    }
+    if (n - i == 1) {
+        uint32_t v = (uint32_t)d[i] << 16;
+        out[o]     = b64_alpha[(v >> 18) & 63];
+        out[o + 1] = b64_alpha[(v >> 12) & 63];
+        out[o + 2] = '=';
+        out[o + 3] = '=';
+        o += 4;
+    } else if (n - i == 2) {
+        uint32_t v = ((uint32_t)d[i] << 16) | ((uint32_t)d[i + 1] << 8);
+        out[o]     = b64_alpha[(v >> 18) & 63];
+        out[o + 1] = b64_alpha[(v >> 12) & 63];
+        out[o + 2] = b64_alpha[(v >> 6) & 63];
+        out[o + 3] = '=';
+        o += 4;
+    }
+    out[o] = '\0';
+    return 0;
+}
+
+static int api_b64_val(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* Strict base64 decode: rejects whitespace, non-alphabet characters and
+ * non-canonical padding.  Returns decoded length or -1. */
+static long api_b64_decode(const char *s, size_t slen, uint8_t *out, size_t cap)
+{
+    size_t i, o = 0;
+
+    if (slen % 4 != 0)
+        return -1;
+    for (i = 0; i < slen; i += 4) {
+        int a = api_b64_val((unsigned char)s[i]);
+        int b = api_b64_val((unsigned char)s[i + 1]);
+        int c1 = s[i + 2] == '=' ? -2 : api_b64_val((unsigned char)s[i + 2]);
+        int d1 = s[i + 3] == '=' ? -2 : api_b64_val((unsigned char)s[i + 3]);
+        uint32_t v;
+        int pad = 0;
+
+        if (a < 0 || b < 0 || c1 == -1 || d1 == -1)
+            return -1;
+        if (c1 == -2) {
+            if (i + 4 != slen || d1 != -2)
+                return -1;
+            pad = 2;
+            c1 = 0; d1 = 0;
+        } else if (d1 == -2) {
+            if (i + 4 != slen)
+                return -1;
+            pad = 1;
+            d1 = 0;
+        }
+        v = ((uint32_t)a << 18) | ((uint32_t)b << 12) |
+            ((uint32_t)c1 << 6) | (uint32_t)d1;
+        if (pad == 2 && (b & 0x0f)) return -1;
+        if (pad == 1 && (c1 & 0x03)) return -1;
+        {
+            size_t nbytes = (size_t)(3 - pad);
+            if (o + nbytes > cap)
+                return -1;
+            out[o++] = (uint8_t)(v >> 16);
+            if (pad < 2)
+                out[o++] = (uint8_t)(v >> 8);
+            if (pad < 1)
+                out[o++] = (uint8_t)v;
+        }
+    }
+    return (long)o;
+}
+
+/* canonical base64 check for header fields (mirrors CLI) */
+static int api_b64_canonical(const char *text, size_t text_len,
+                             const uint8_t *raw, size_t n)
+{
+    char tmp[4 * ((BENC_MAX_NAME + 2) / 3) + 8];
+
+    if (n > BENC_MAX_NAME || 4 * ((n + 2) / 3) != text_len)
+        return 0;
+    if (api_b64_encode(raw, n, tmp, sizeof tmp) != 0)
+        return 0;
+    return strlen(tmp) == text_len && memcmp(tmp, text, text_len) == 0;
+}
+
+/* dynamic string builder */
+typedef struct {
+    char *p;
+    size_t len, cap;
+} sbuf;
+
+static int sb_reserve(sbuf *b, size_t extra)
+{
+    if (b->len + extra + 1 > b->cap) {
+        size_t nc = b->cap ? b->cap * 2 : 256;
+        char *np;
+        while (nc < b->len + extra + 1)
+            nc *= 2;
+        np = (char *)realloc(b->p, nc);
+        if (!np)
+            return -1;
+        b->p = np;
+        b->cap = nc;
+    }
+    return 0;
+}
+
+static int sb_addn(sbuf *b, const void *d, size_t n)
+{
+    if (sb_reserve(b, n) != 0)
+        return -1;
+    memcpy(b->p + b->len, d, n);
+    b->len += n;
+    b->p[b->len] = '\0';
+    return 0;
+}
+
+static int sb_add(sbuf *b, const char *s)
+{
+    return sb_addn(b, s, strlen(s));
+}
+
+#define SB_FMT(b, ...) do { \
+    char _t[512]; \
+    int _n = snprintf(_t, sizeof _t, __VA_ARGS__); \
+    if (_n < 0 || (size_t)_n >= sizeof _t || sb_addn((b), _t, (size_t)_n) != 0) \
+        return -1; \
+} while (0)
+
+/* ------------------------------------------------------------------ */
+/* options / environment                                               */
+/* ------------------------------------------------------------------ */
 
 BENC_API void benc_encrypt_opts_init(benc_encrypt_opts *o)
 {
@@ -201,20 +292,25 @@ BENC_API void benc_limits_init(benc_limits *l)
 
 BENC_API void benc_buf_free(benc_buf *b)
 {
-    if (b && b->data && b->free_fn) {
+    if (!b || !b->data)
+        return;
+    if (b->free_fn)
         b->free_fn(b->free_ctx, b->data, b->cap);
-        b->data = NULL;
-        b->len = 0;
-        b->cap = 0;
-    }
+    else
+        free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
+    b->free_fn = NULL;
+    b->free_ctx = NULL;
 }
 
 BENC_API void benc_buf_free_secure(benc_buf *b)
 {
-    if (b && b->data) {
-        benc_wipe(b->data, b->cap);
-        benc_buf_free(b);
-    }
+    if (!b || !b->data)
+        return;
+    benc_wipe(b->data, b->cap);
+    benc_buf_free(b);
 }
 
 BENC_API void benc_zeroize(void *p, size_t n)
@@ -222,9 +318,13 @@ BENC_API void benc_zeroize(void *p, size_t n)
     benc_wipe(p, n);
 }
 
+/* ------------------------------------------------------------------ */
+/* informational API                                                   */
+/* ------------------------------------------------------------------ */
+
 BENC_API const char *benc_version(void)
 {
-    return "1.9.5";
+    return BENC_VERSION;
 }
 
 BENC_API uint32_t benc_abi_version(void)
@@ -261,19 +361,20 @@ BENC_API int benc_status_to_exit_code(benc_status err, int is_cli)
     switch (err) {
         case BENC_OK: return 0;
         case BENC_E_AUTH: return 2;
-        case BENC_E_PASSWORD: return 2;
-        case BENC_E_FORMAT: return 6;
+        case BENC_E_CODEC: return 2;
+        case BENC_E_INVALID_ARG: return 3;
         case BENC_E_INPUT: return 4;
         case BENC_E_OUTPUT: return 5;
-        case BENC_E_INVALID_ARG: return 3;
-        case BENC_E_NOMEM: return 7;
-        case BENC_E_UNSUPPORTED: return 8;
-        case BENC_E_CODEC: return 9;
-        case BENC_E_SELFTEST: return 10;
+        case BENC_E_FORMAT: return 6;
+        case BENC_E_UNSUPPORTED: return 7;
+        case BENC_E_NOMEM: return 8;
+        case BENC_E_PASSWORD: return 9;
+        case BENC_E_LIMIT: return 10;
         case BENC_E_CANCELLED: return 11;
-        case BENC_E_LIMIT: return 12;
-        case BENC_E_RANDOM: return 13;
-        case BENC_E_BUFFER_TOO_SMALL: return 14;
+        case BENC_E_INTERNAL: return 1;
+        case BENC_E_RANDOM: return 1;
+        case BENC_E_BUFFER_TOO_SMALL: return 3;
+        case BENC_E_SELFTEST: return 1;
         default: return 1;
     }
 }
@@ -283,312 +384,1036 @@ BENC_API const char *benc_license(void)
     return "Apache-2.0";
 }
 
-/* KEM functions */
+/* KEM convenience functions */
 BENC_API benc_status benc_kem_keygen(void *kem_ctx, uint8_t pk[1184], uint8_t sk[2400])
 {
-    benc_kem *kem = benc_kem_new("ml-kem-768");
+    benc_kem *kem;
+    size_t pklen = 0, sklen = 0;
+    int rc;
+
+    (void)kem_ctx;
+    if (!pk || !sk)
+        return BENC_E_INVALID_ARG;
+    kem = benc_kem_new("ml-kem-768");
     if (!kem)
         return BENC_E_UNSUPPORTED;
-    
-    size_t pklen, sklen;
-    int rc = benc_kem_keypair(kem, pk, &pklen, sk, &sklen);
+    rc = benc_kem_keypair(kem, pk, &pklen, sk, &sklen);
     benc_kem_free(kem);
-    
     return rc ? BENC_E_INTERNAL : BENC_OK;
 }
 
 BENC_API benc_status benc_kem_fingerprint(const uint8_t pk[1184], char fingerprint[17])
 {
+    int i;
+
     if (!pk || !fingerprint)
         return BENC_E_INVALID_ARG;
-    
-    for (int i = 0; i < 8; i++) {
-        sprintf(fingerprint + i * 2, "%02x", pk[i]);
-    }
+    for (i = 0; i < 8; i++)
+        snprintf(fingerprint + i * 2, 3, "%02x", pk[i]);
     fingerprint[16] = '\0';
     return BENC_OK;
 }
 
-/* Simple memory container format for API */
-#define API_MAGIC "BENC"
-#define API_VERSION 1
+/* ------------------------------------------------------------------ */
+/* container header model                                              */
+/* ------------------------------------------------------------------ */
 
-/* Header layout (no padding, explicit offsets):
- *  0-3:   magic (4 bytes)
- *  4-7:   version (4 bytes, little-endian)
- *  8-11:  kdf_iterations (4 bytes, little-endian)
- * 12-27:  salt (16 bytes)
- * 28-35:  nonce (8 bytes)
- * 36-43:  payload_len (8 bytes, little-endian)
- * 44-75:  tag (32 bytes)
- */
-#define API_HEADER_SIZE (4 + 4 + 4 + BENC_SALT_LEN + BENC_NONCE_LEN + 8 + BENC_TAG_LEN)
-#define API_TAG_OFFSET (4 + 4 + 4 + BENC_SALT_LEN + BENC_NONCE_LEN + 8)
+typedef struct {
+    unsigned version;
+    unsigned long iterations;
+    int comp, level, threads;
+    int archive;
+    uint8_t salt[BENC_SALT_LEN];
+    uint8_t nonce[BENC_NONCE_LEN];
+    char name[BENC_MAX_NAME + 1];
+    size_t name_len;
+    uint64_t size;
+    int size_known;
+    int mode;
+    int kem_alg;
+} api_header;
 
-static int api_write_data(uint8_t **out, size_t *out_len, size_t *out_cap,
-                          const uint8_t *data, size_t len)
+static const char *comp_name(int c)
 {
-    if (*out_len + len > *out_cap) {
-        size_t new_cap = *out_cap * 2 + len;
-        uint8_t *new_data = realloc(*out, new_cap);
-        if (!new_data) return -1;
-        *out = new_data;
-        *out_cap = new_cap;
+    switch (c) {
+        case BENC_COMP_NONE: return "none";
+        case BENC_COMP_LZMA2: return "lzma2";
+        case BENC_COMP_ZSTD: return "zstd";
+        default: return NULL;
     }
-    memcpy(*out + *out_len, data, len);
-    *out_len += len;
+}
+
+static int comp_from_name(const char *s)
+{
+    if (strcmp(s, "none") == 0) return BENC_COMP_NONE;
+    if (strcmp(s, "lzma2") == 0 || strcmp(s, "lzma") == 0) return BENC_COMP_LZMA2;
+    if (strcmp(s, "zstd") == 0) return BENC_COMP_ZSTD;
+    return -1;
+}
+
+static int comp_default_level(int c)
+{
+    switch (c) {
+        case BENC_COMP_LZMA2: return 6;
+        case BENC_COMP_ZSTD: return 3;
+        default: return 0;
+    }
+}
+
+static int comp_level_valid(int c, int level)
+{
+    if (c == BENC_COMP_NONE) return level == 0;
+    if (c == BENC_COMP_LZMA2) return level >= 0 && level <= 9;
+    if (c == BENC_COMP_ZSTD) return level >= 1 && level <= 19;
     return 0;
 }
 
-static int api_write_header_bytes(uint8_t **out, size_t *out_len, size_t *out_cap,
-                                    const uint8_t *magic, uint32_t version, uint32_t iterations,
-                                    const uint8_t *salt, const uint8_t *nonce, uint64_t payload_len)
+static int api_header_canonical(const api_header *h, sbuf *out)
 {
-    uint8_t header[API_HEADER_SIZE];
-    size_t pos = 0;
-    
-    memcpy(header + pos, magic, 4); pos += 4;
-    header[pos++] = (uint8_t)(version & 0xff);
-    header[pos++] = (uint8_t)((version >> 8) & 0xff);
-    header[pos++] = (uint8_t)((version >> 16) & 0xff);
-    header[pos++] = (uint8_t)((version >> 24) & 0xff);
-    header[pos++] = (uint8_t)(iterations & 0xff);
-    header[pos++] = (uint8_t)((iterations >> 8) & 0xff);
-    header[pos++] = (uint8_t)((iterations >> 16) & 0xff);
-    header[pos++] = (uint8_t)((iterations >> 24) & 0xff);
-    memcpy(header + pos, salt, BENC_SALT_LEN); pos += BENC_SALT_LEN;
-    memcpy(header + pos, nonce, BENC_NONCE_LEN); pos += BENC_NONCE_LEN;
-    for (int i = 0; i < 8; i++) {
-        header[pos++] = (uint8_t)((payload_len >> (8 * i)) & 0xff);
+    char salt[32], nonce[32], name[4 * ((BENC_MAX_NAME + 2) / 3) + 8];
+    char itsz[32], size[32];
+    const char *cn = comp_name(h->comp);
+
+    if (!cn)
+        return -1;
+    if (api_b64_encode(h->salt, BENC_SALT_LEN, salt, sizeof salt) != 0 ||
+        api_b64_encode(h->nonce, BENC_NONCE_LEN, nonce, sizeof nonce) != 0 ||
+        api_b64_encode((const uint8_t *)h->name, h->name_len, name, sizeof name) != 0)
+        return -1;
+    snprintf(itsz, sizeof itsz, "%lu", h->iterations);
+    if (h->size_known)
+        snprintf(size, sizeof size, "%llu", (unsigned long long)h->size);
+    else
+        snprintf(size, sizeof size, "-");
+    SB_FMT(out, "benc|%u|%s|%s|%s|%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%s||\n",
+           h->version, BENC_KDF_NAME, itsz, BENC_CIPHER_NAME, BENC_MAC_NAME,
+           cn, h->level, h->threads, h->archive ? "tar" : "file",
+           salt, nonce, name, size,
+           h->mode == 0 ? "password" : (h->mode == 1 ? "pq" : "hybrid"),
+           h->kem_alg == 1 ? "ml-kem-768" : "none");
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* parsing                                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    const char *s;
+    size_t len;
+} tok;
+
+static int tok_eq(tok t, const char *s)
+{
+    size_t n = strlen(s);
+    return t.len == n && memcmp(t.s, s, n) == 0;
+}
+
+static int tok_u64(tok t, uint64_t *out)
+{
+    uint64_t v = 0;
+    size_t i;
+
+    if (t.len == 0 || t.len > 20)
+        return -1;
+    for (i = 0; i < t.len; i++) {
+        if (t.s[i] < '0' || t.s[i] > '9')
+            return -1;
+        v = v * 10 + (uint64_t)(t.s[i] - '0');
     }
-    memset(header + pos, 0, BENC_TAG_LEN); pos += BENC_TAG_LEN;
-    
-    if (api_write_data(out, out_len, out_cap, header, API_HEADER_SIZE) != 0) {
+    *out = v;
+    return 0;
+}
+
+static int parse_canonical(const char *line, size_t len, api_header *h)
+{
+    tok f[20];
+    int n = 0;
+    const char *p = line, *end = line + len;
+    uint64_t v;
+    long dn;
+
+    if (len && line[len - 1] == '\n') {
+        len--;
+        end = line + len;
+    }
+    if (len && line[len - 1] == '\r') {
+        len--;
+        end = line + len;
+    }
+    while (n < 20) {
+        const char *bar = (const char *)memchr(p, '|', (size_t)(end - p));
+        f[n].s = p;
+        f[n].len = bar ? (size_t)(bar - p) : (size_t)(end - p);
+        n++;
+        if (!bar || n == 20)
+            break;
+        p = bar + 1;
+        if (p > end)
+            break;
+    }
+    if (n < 18)
+        return -1;
+    if (!tok_eq(f[0], "benc"))
+        return -1;
+    if (tok_u64(f[1], &v) || v < BENC_FMT_V4 || v > BENC_FMT_V6)
+        return -1;
+    memset(h, 0, sizeof *h);
+    h->version = (unsigned)v;
+    if (!tok_eq(f[2], BENC_KDF_NAME)) return -1;
+    if (tok_u64(f[3], &v) || v == 0 || v > BENC_MAX_ITER) return -1;
+    h->iterations = (unsigned long)v;
+    if (!tok_eq(f[4], BENC_CIPHER_NAME)) return -1;
+    if (!tok_eq(f[5], BENC_MAC_NAME)) return -1;
+    {
+        char cn[16];
+        if (f[6].len >= sizeof cn) return -1;
+        memcpy(cn, f[6].s, f[6].len);
+        cn[f[6].len] = '\0';
+        h->comp = comp_from_name(cn);
+        if (h->comp < 0) return -1;
+    }
+    if (tok_u64(f[7], &v) || v > 22) return -1;
+    h->level = (int)v;
+    if (tok_u64(f[8], &v) || v > 1024) return -1;
+    h->threads = (int)v;
+    if (tok_eq(f[9], "tar")) h->archive = 1;
+    else if (!tok_eq(f[9], "file")) return -1;
+    dn = api_b64_decode(f[10].s, f[10].len, h->salt, sizeof h->salt);
+    if (dn != BENC_SALT_LEN || !api_b64_canonical(f[10].s, f[10].len, h->salt, (size_t)dn))
+        return -1;
+    dn = api_b64_decode(f[11].s, f[11].len, h->nonce, sizeof h->nonce);
+    if (dn != BENC_NONCE_LEN || !api_b64_canonical(f[11].s, f[11].len, h->nonce, (size_t)dn))
+        return -1;
+    dn = api_b64_decode(f[12].s, f[12].len, (uint8_t *)h->name, BENC_MAX_NAME);
+    if (dn < 0 || !api_b64_canonical(f[12].s, f[12].len, (const uint8_t *)h->name, (size_t)dn))
+        return -1;
+    h->name_len = (size_t)dn;
+    h->name[h->name_len] = '\0';
+    if (tok_eq(f[13], "-")) {
+        h->size_known = 0;
+    } else {
+        if (tok_u64(f[13], &v)) return -1;
+        h->size = v;
+        h->size_known = 1;
+    }
+    if (h->version >= BENC_FMT_V5) {
+        if (tok_eq(f[14], "password")) h->mode = 0;
+        else if (tok_eq(f[14], "pq")) h->mode = 1;
+        else if (tok_eq(f[14], "hybrid")) h->mode = 2;
+        else return -1;
+        if (tok_eq(f[15], "none")) h->kem_alg = 0;
+        else if (tok_eq(f[15], "ml-kem-768")) h->kem_alg = 1;
+        else return -1;
+    } else {
+        h->mode = 0;
+        h->kem_alg = 0;
+    }
+    return 0;
+}
+
+#define PF_VER    (1u << 0)
+#define PF_KDF    (1u << 1)
+#define PF_ITER   (1u << 2)
+#define PF_CIPHER (1u << 3)
+#define PF_MAC    (1u << 4)
+#define PF_SALT   (1u << 5)
+#define PF_NONCE  (1u << 6)
+#define PF_NAME   (1u << 7)
+#define PF_SIZE   (1u << 8)
+#define PF_COMP   (1u << 9)
+#define PF_LEVEL  (1u << 10)
+#define PF_THREAD (1u << 11)
+#define PF_INPUT  (1u << 12)
+#define PF_MODE   (1u << 13)
+#define PF_KEM    (1u << 14)
+
+static int parse_text_header(const uint8_t *data, size_t len,
+                             api_header *h, size_t *body_off,
+                             char **canon_out, size_t *canon_len)
+{
+    size_t pos = 0, line_start;
+    unsigned seen = 0;
+    sbuf sb = {0};
+    char *name_b64 = NULL;
+    size_t name_b64_len = 0;
+
+    /* first line: BEGIN FILE */
+    {
+        const char *nl = (const char *)memchr(data, '\n', len);
+        size_t ll;
+        if (!nl)
+            return -1;
+        ll = (size_t)(nl - (const char *)data);
+        while (ll && (data[ll - 1] == '\r'))
+            ll--;
+        if (ll != strlen(BENC_BEGIN_FILE) || memcmp(data, BENC_BEGIN_FILE, ll) != 0)
+            return -1;
+        pos = (size_t)(nl - (const char *)data) + 1;
+    }
+    memset(h, 0, sizeof *h);
+    h->mode = 0;
+    h->kem_alg = 0;
+    h->comp = BENC_COMP_NONE;
+
+    for (;;) {
+        char *line, *colon;
+        size_t ll;
+        const char *nl;
+        tok key, val;
+        uint64_t v;
+        long dn;
+
+        if (pos >= len)
+            goto fail;
+        line_start = pos;
+        nl = (const char *)memchr(data + pos, '\n', len - pos);
+        if (!nl)
+            goto fail;
+        ll = (size_t)(nl - (const char *)(data + pos));
+        pos = (size_t)(nl - (const char *)data) + 1;
+        while (ll && data[line_start + ll - 1] == '\r')
+            ll--;
+        if (ll == strlen(BENC_BEGIN_DATA) &&
+            memcmp(data + line_start, BENC_BEGIN_DATA, ll) == 0) {
+            *body_off = pos;
+            break;
+        }
+        line = (char *)malloc(ll + 1);
+        if (!line)
+            goto fail;
+        memcpy(line, data + line_start, ll);
+        line[ll] = '\0';
+        colon = strchr(line, ':');
+        if (!colon) { free(line); goto fail; }
+        *colon = '\0';
+        key.s = line;
+        key.len = strlen(line);
+        val.s = colon + 1;
+        while (*val.s == ' ' || *val.s == '\t') val.s++;
+        val.len = strlen(val.s);
+        while (val.len && (val.s[val.len - 1] == ' ' || val.s[val.len - 1] == '\t'))
+            val.len--;
+
+        if (tok_eq(key, "Version")) {
+            if (seen & PF_VER) { free(line); goto fail; }
+            seen |= PF_VER;
+            if (tok_u64(val, &v) || v < BENC_FMT_V4 || v > BENC_FMT_V6) { free(line); goto fail; }
+            h->version = (unsigned)v;
+        } else if (tok_eq(key, "KDF")) {
+            if (seen & PF_KDF) { free(line); goto fail; }
+            seen |= PF_KDF;
+            if (!tok_eq(val, BENC_KDF_NAME)) { free(line); goto fail; }
+        } else if (tok_eq(key, "Iterations")) {
+            if (seen & PF_ITER) { free(line); goto fail; }
+            seen |= PF_ITER;
+            if (tok_u64(val, &v) || v == 0 || v > BENC_MAX_ITER) { free(line); goto fail; }
+            h->iterations = (unsigned long)v;
+        } else if (tok_eq(key, "Cipher")) {
+            if (seen & PF_CIPHER) { free(line); goto fail; }
+            seen |= PF_CIPHER;
+            if (!tok_eq(val, BENC_CIPHER_NAME)) { free(line); goto fail; }
+        } else if (tok_eq(key, "MAC")) {
+            if (seen & PF_MAC) { free(line); goto fail; }
+            seen |= PF_MAC;
+            if (!tok_eq(val, BENC_MAC_NAME)) { free(line); goto fail; }
+        } else if (tok_eq(key, "Compression")) {
+            char cn[16];
+            if (seen & PF_COMP) { free(line); goto fail; }
+            seen |= PF_COMP;
+            if (val.len >= sizeof cn) { free(line); goto fail; }
+            memcpy(cn, val.s, val.len); cn[val.len] = '\0';
+            h->comp = comp_from_name(cn);
+            if (h->comp < 0) { free(line); goto fail; }
+        } else if (tok_eq(key, "Compression-Level")) {
+            if (seen & PF_LEVEL) { free(line); goto fail; }
+            seen |= PF_LEVEL;
+            if (tok_u64(val, &v) || v > 22) { free(line); goto fail; }
+            h->level = (int)v;
+        } else if (tok_eq(key, "Compression-Threads")) {
+            if (seen & PF_THREAD) { free(line); goto fail; }
+            seen |= PF_THREAD;
+            if (tok_u64(val, &v) || v > 1024) { free(line); goto fail; }
+            h->threads = (int)v;
+        } else if (tok_eq(key, "Input")) {
+            if (seen & PF_INPUT) { free(line); goto fail; }
+            seen |= PF_INPUT;
+            if (tok_eq(val, "tar")) h->archive = 1;
+            else if (!tok_eq(val, "file")) { free(line); goto fail; }
+        } else if (tok_eq(key, "Mode")) {
+            if (seen & PF_MODE) { free(line); goto fail; }
+            seen |= PF_MODE;
+            if (tok_eq(val, "password")) h->mode = 0;
+            else if (tok_eq(val, "pq")) h->mode = 1;
+            else if (tok_eq(val, "hybrid")) h->mode = 2;
+            else { free(line); goto fail; }
+        } else if (tok_eq(key, "KEM")) {
+            if (seen & PF_KEM) { free(line); goto fail; }
+            seen |= PF_KEM;
+            if (tok_eq(val, "none")) h->kem_alg = 0;
+            else if (tok_eq(val, "ml-kem-768")) h->kem_alg = 1;
+            else { free(line); goto fail; }
+        } else if (tok_eq(key, "KEM-Public-Key") ||
+                   tok_eq(key, "KEM-Ciphertext")) {
+            if (val.len != 0) { free(line); goto fail; }
+        } else if (tok_eq(key, "Salt")) {
+            if (seen & PF_SALT) { free(line); goto fail; }
+            seen |= PF_SALT;
+            dn = api_b64_decode(val.s, val.len, h->salt, sizeof h->salt);
+            if (dn != BENC_SALT_LEN || !api_b64_canonical(val.s, val.len, h->salt, (size_t)dn))
+                { free(line); goto fail; }
+        } else if (tok_eq(key, "Nonce")) {
+            if (seen & PF_NONCE) { free(line); goto fail; }
+            seen |= PF_NONCE;
+            dn = api_b64_decode(val.s, val.len, h->nonce, sizeof h->nonce);
+            if (dn != BENC_NONCE_LEN || !api_b64_canonical(val.s, val.len, h->nonce, (size_t)dn))
+                { free(line); goto fail; }
+        } else if (tok_eq(key, "Name")) {
+            if (seen & PF_NAME) { free(line); goto fail; }
+            seen |= PF_NAME;
+            dn = api_b64_decode(val.s, val.len, (uint8_t *)h->name, BENC_MAX_NAME);
+            if (dn < 0 || !api_b64_canonical(val.s, val.len, (const uint8_t *)h->name, (size_t)dn))
+                { free(line); goto fail; }
+            h->name_len = (size_t)dn;
+            h->name[h->name_len] = '\0';
+        } else if (tok_eq(key, "Size")) {
+            if (seen & PF_SIZE) { free(line); goto fail; }
+            seen |= PF_SIZE;
+            if (tok_eq(val, "-")) {
+                h->size_known = 0;
+            } else {
+                if (tok_u64(val, &v)) { free(line); goto fail; }
+                h->size = v;
+                h->size_known = 1;
+            }
+        } else {
+            free(line);
+            goto fail;
+        }
+        free(line);
+        (void)name_b64; (void)name_b64_len;
+    }
+
+    if ((seen & (PF_VER|PF_KDF|PF_ITER|PF_CIPHER|PF_MAC|PF_SALT|PF_NONCE)) !=
+        (PF_VER|PF_KDF|PF_ITER|PF_CIPHER|PF_MAC|PF_SALT|PF_NONCE))
+        goto fail;
+    if (h->version >= BENC_FMT_V4 &&
+        (seen & (PF_COMP|PF_LEVEL|PF_THREAD|PF_INPUT)) !=
+        (PF_COMP|PF_LEVEL|PF_THREAD|PF_INPUT))
+        goto fail;
+    if (h->version >= BENC_FMT_V5 && (seen & PF_MODE) == 0)
+        goto fail;
+    if (h->version < BENC_FMT_V5) {
+        h->mode = 0;
+        h->kem_alg = 0;
+    }
+    if (api_header_canonical(h, &sb) != 0)
+        goto fail;
+    *canon_out = sb.p;
+    *canon_len = sb.len;
+    return 0;
+
+fail:
+    free(sb.p);
+    return -1;
+}
+
+static int parse_bin_header(const uint8_t *data, size_t len,
+                            api_header *h, size_t *body_off,
+                            char **canon_out, size_t *canon_len)
+{
+    uint32_t hlen;
+    uint8_t *dec;
+    long dn;
+    uint32_t version;
+    sbuf sb = {0};
+
+    if (len < 9 || memcmp(data, "BENC", 4) != 0)
+        return -1;
+    version = data[4];
+    if (version != BENC_FMT_V6)
+        return -1;
+    hlen = api_be32(data + 5);
+    if ((size_t)hlen > len - 9)
+        return -1;
+    dec = (uint8_t *)malloc((size_t)hlen + 1);
+    if (!dec)
+        return -1;
+    dn = api_b64_decode((const char *)data + 9, hlen, dec, (size_t)hlen + 1);
+    /* the base64 of a canonical header is shorter than the decoded size
+     * bound we passed; the exact check below is on the parsed text */
+    if (dn <= 0) {
+        free(dec);
         return -1;
     }
+    if (parse_canonical((const char *)dec, (size_t)dn, h) != 0 ||
+        h->version != BENC_FMT_V6) {
+        free(dec);
+        return -1;
+    }
+    /* canonical header text must be exactly what the container carries */
+    if (api_header_canonical(h, &sb) != 0) {
+        free(dec);
+        return -1;
+    }
+    if (sb.len != (size_t)dn || memcmp(sb.p, dec, sb.len) != 0) {
+        free(sb.p);
+        free(dec);
+        return -1;
+    }
+    free(dec);
+    *canon_out = sb.p;
+    *canon_len = sb.len;
+    *body_off = 9 + hlen;
     return 0;
 }
 
-static int api_read_header(const uint8_t *input, size_t len,
-                            uint32_t *version, uint32_t *iterations,
-                            uint8_t *salt, uint8_t *nonce, uint64_t *payload_len,
-                            uint8_t *tag)
+/* decoded body helper: for text containers decode base64 lines until END */
+static int decode_text_body(const uint8_t *data, size_t len, size_t off,
+                            uint8_t **out, size_t *out_len)
 {
-    if (len < API_HEADER_SIZE) return -1;
-    
-    if (memcmp(input, API_MAGIC, 4) != 0) return -1;
-    
-    size_t pos = 4;
-    *version = input[pos] | (input[pos+1] << 8) | (input[pos+2] << 16) | (input[pos+3] << 24); pos += 4;
-    *iterations = input[pos] | (input[pos+1] << 8) | (input[pos+2] << 16) | (input[pos+3] << 24); pos += 4;
-    memcpy(salt, input + pos, BENC_SALT_LEN); pos += BENC_SALT_LEN;
-    memcpy(nonce, input + pos, BENC_NONCE_LEN); pos += BENC_NONCE_LEN;
-    *payload_len = 0;
-    for (int i = 0; i < 8; i++) {
-        *payload_len |= (uint64_t)input[pos++] << (8 * i);
+    size_t cap = len + 16, n = 0;
+    uint8_t *buf = NULL;
+    const char *end_marker = BENC_END_DATA;
+    size_t i = off;
+
+    buf = (uint8_t *)malloc(cap);
+    if (!buf)
+        return -1;
+    /* collect base64 chars (ignoring newlines) until the END DATA line */
+    {
+        char *acc = NULL;
+        size_t acc_len = 0, acc_cap = 0;
+        int done = 0;
+        while (i < len && !done) {
+            size_t ls = i, ll;
+            const char *nl = (const char *)memchr(data + i, '\n', len - i);
+            if (!nl) { free(acc); free(buf); return -1; }
+            ll = (size_t)(nl - (const char *)(data + i));
+            i = (size_t)(nl - (const char *)data) + 1;
+            while (ll && data[ls + ll - 1] == '\r')
+                ll--;
+            if (ll == strlen(end_marker) &&
+                memcmp(data + ls, end_marker, ll) == 0) {
+                done = 1;
+                break;
+            }
+            if (acc_len + ll + 1 > acc_cap) {
+                size_t nc = acc_cap ? acc_cap * 2 : 1024;
+                char *na;
+                while (nc < acc_len + ll + 1) nc *= 2;
+                na = (char *)realloc(acc, nc);
+                if (!na) { free(acc); free(buf); return -1; }
+                acc = na; acc_cap = nc;
+            }
+            memcpy(acc + acc_len, data + ls, ll);
+            acc_len += ll;
+        }
+        if (!done || !acc) { free(acc); free(buf); return -1; }
+        /* verify END FILE follows (allowing whitespace) */
+        {
+            while (i < len && (data[i] == '\n' || data[i] == '\r' || data[i] == ' ' || data[i] == '\t'))
+                i++;
+            if (i + strlen(BENC_END_FILE) > len ||
+                memcmp(data + i, BENC_END_FILE, strlen(BENC_END_FILE)) != 0) {
+                free(acc); free(buf); return -1;
+            }
+        }
+        if (acc_len % 4 != 0) { free(acc); free(buf); return -1; }
+        {
+            long r = api_b64_decode(acc, acc_len, buf, cap);
+            free(acc);
+            if (r < 0) { free(buf); return -1; }
+            *out = buf;
+            *out_len = (size_t)r;
+            (void)n;
+            return 0;
+        }
     }
-    memcpy(tag, input + pos, BENC_TAG_LEN);
+}
+
+/* ------------------------------------------------------------------ */
+/* key derivation                                                      */
+/* ------------------------------------------------------------------ */
+
+static void derive_file_keys(const uint8_t *pw, size_t pwlen,
+                             const api_header *h,
+                             uint8_t enc_key[BENC_KEY_LEN],
+                             uint8_t mac_key[BENC_KEY_LEN])
+{
+    uint8_t master[64];
+
+    benc_pbkdf2_sha256(pw, pwlen, h->salt, BENC_SALT_LEN, h->iterations,
+                       master, sizeof master, NULL);
+    memcpy(enc_key, master, BENC_KEY_LEN);
+    memcpy(mac_key, master + BENC_KEY_LEN, BENC_KEY_LEN);
+    benc_wipe(master, sizeof master);
+}
+
+/* ------------------------------------------------------------------ */
+/* memory encryption                                                   */
+/* ------------------------------------------------------------------ */
+
+static int api_validate_encrypt(const uint8_t *input, size_t input_len,
+                                const benc_encrypt_opts *opts, benc_status *err)
+{
+    if (!opts || (input_len && !input)) { *err = BENC_E_INVALID_ARG; return -1; }
+    if (!opts->password || opts->password_len == 0) { *err = BENC_E_PASSWORD; return -1; }
+    if (opts->mode != BENC_MODE_PASSWORD || opts->kem_public_key) {
+        *err = BENC_E_UNSUPPORTED; return -1;
+    }
+    if (opts->env && (opts->env->alloc || opts->env->realloc || opts->env->free)) {
+        *err = BENC_E_UNSUPPORTED; return -1;
+    }
+    if (opts->iterations == 0 || opts->iterations > BENC_MAX_ITER) {
+        *err = BENC_E_LIMIT; return -1;
+    }
+    if (opts->compression < BENC_COMP_NONE || opts->compression > BENC_COMP_ZSTD) {
+        *err = BENC_E_UNSUPPORTED; return -1;
+    }
+    if (opts->format != BENC_FMT_BINARY && opts->format != BENC_FMT_TEXT) {
+        *err = BENC_E_INVALID_ARG; return -1;
+    }
+    if (opts->name_len > BENC_MAX_NAME || (opts->name_len && !opts->name)) {
+        *err = BENC_E_INVALID_ARG; return -1;
+    }
+    if (opts->limits) {
+        if (opts->limits->max_input_bytes != BENC_UNLIMITED &&
+            (uint64_t)input_len > opts->limits->max_input_bytes) {
+            *err = BENC_E_LIMIT; return -1;
+        }
+        if (opts->limits->max_iterations &&
+            opts->iterations > opts->limits->max_iterations) {
+            *err = BENC_E_LIMIT; return -1;
+        }
+    }
+    *err = BENC_OK;
     return 0;
 }
 
 static benc_status api_encrypt_mem(const uint8_t *input, size_t input_len,
-                                    const api_encrypt_opts *opts,
-                                    uint8_t **output, size_t *output_len)
+                                   const benc_encrypt_opts *opts,
+                                   uint8_t **output, size_t *output_len)
 {
-    if (!input || !output || !output_len) return BENC_E_INVALID_ARG;
-    if (input_len > (size_t)BENC_UNLIMITED) return BENC_E_LIMIT;
-    
-    uint8_t salt[BENC_SALT_LEN], nonce[BENC_NONCE_LEN];
+    api_header h;
     uint8_t enc_key[BENC_KEY_LEN], mac_key[BENC_KEY_LEN];
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    uint8_t *cipher = NULL;
     uint8_t tag[BENC_TAG_LEN];
-    benc_hmac_ctx *hmac_ctx_buf = malloc(sizeof(benc_hmac_ctx));
-    benc_chacha20_ctx *chacha_ctx_buf = malloc(sizeof(benc_chacha20_ctx));
-    uint8_t *out = NULL;
-    size_t out_len = 0, out_cap = 0;
-    benc_status rc = BENC_OK;
-    
-    if (!hmac_ctx_buf || !chacha_ctx_buf) {
-        rc = BENC_E_NOMEM;
+    sbuf canon = {0}, out = {0};
+    benc_hmac_ctx mac;
+    benc_chacha20_ctx cc;
+    benc_status st = BENC_OK;
+    int rc = -1;
+    int comp, level;
+
+    if (api_validate_encrypt(input, input_len, opts, &st) != 0)
+        return st;
+    if (input_len > (size_t)BENC_MAX_DECOMP) {
+        /* guard against accidental absurd input sizes */
+    }
+
+    comp = opts->compression;
+    level = opts->level < 0 ? comp_default_level(comp) : opts->level;
+    if (!comp_level_valid(comp, level))
+        return BENC_E_INVALID_ARG;
+
+    /* compress payload -> payload */
+    if (comp == BENC_COMP_NONE) {
+        payload = (uint8_t *)malloc(input_len ? input_len : 1);
+        if (!payload)
+            return BENC_E_NOMEM;
+        if (input_len)
+            memcpy(payload, input, input_len);
+        payload_len = input_len;
+    } else if (comp == BENC_COMP_LZMA2) {
+        if (benc_lzma2_encode_mem(input, input_len, &payload, &payload_len,
+                                  level, NULL, NULL) != 0)
+            return BENC_E_CODEC;
+    } else {
+        if (benc_zstd_encode_mem(input, input_len, &payload, &payload_len,
+                                 level, NULL, NULL) != 0)
+            return BENC_E_CODEC;
+    }
+
+    if (opts->limits && opts->limits->max_output_bytes != BENC_UNLIMITED &&
+        (uint64_t)payload_len > opts->limits->max_output_bytes) {
+        st = BENC_E_LIMIT;
         goto cleanup;
     }
-    
-    if (benc_random(salt, BENC_SALT_LEN) ||
-        benc_random(nonce, BENC_NONCE_LEN)) {
-        rc = BENC_E_RANDOM;
+
+    memset(&h, 0, sizeof h);
+    h.version = opts->format == BENC_FMT_BINARY ? BENC_FMT_V6 : BENC_FMT_V5;
+    h.iterations = opts->iterations;
+    h.comp = comp;
+    h.level = level;
+    h.threads = opts->threads < 0 ? 0 : opts->threads;
+    h.archive = 0;
+    h.size_known = 1;
+    h.size = payload_len;
+    h.mode = 0;
+    h.kem_alg = 0;
+    if (opts->name_len) {
+        h.name_len = opts->name_len;
+        memcpy(h.name, opts->name, h.name_len);
+    }
+    if (benc_random(h.salt, sizeof h.salt) != 0 ||
+        benc_random(h.nonce, sizeof h.nonce) != 0) {
+        st = BENC_E_RANDOM;
         goto cleanup;
     }
-    
-    benc_pbkdf2_sha256(opts->password, opts->password_len,
-                       salt, BENC_SALT_LEN,
-                       opts->iterations,
-                       enc_key, BENC_KEY_LEN * 2, NULL);
-    memcpy(mac_key, enc_key + BENC_KEY_LEN, BENC_KEY_LEN);
-    
-    out_cap = API_HEADER_SIZE + input_len + BENC_TAG_LEN + 256;
-    out = malloc(out_cap);
-    if (!out) {
-        rc = BENC_E_NOMEM;
+    if (api_header_canonical(&h, &canon) != 0) {
+        st = BENC_E_INTERNAL;
         goto cleanup;
     }
-    
-    if (api_write_header_bytes(&out, &out_len, &out_cap,
-                               (const uint8_t *)API_MAGIC, API_VERSION, opts->iterations,
-                               salt, nonce, input_len) != 0) {
-        rc = BENC_E_OUTPUT;
-        goto cleanup;
+    derive_file_keys(opts->password, opts->password_len, &h, enc_key, mac_key);
+
+    cipher = (uint8_t *)malloc(payload_len ? payload_len : 1);
+    if (!cipher) { st = BENC_E_NOMEM; goto cleanup; }
+    if (payload_len)
+        memcpy(cipher, payload, payload_len);
+
+    benc_chacha20_init(&cc, enc_key, h.nonce);
+    benc_chacha20_xor(&cc, cipher, payload_len);
+    benc_wipe(&cc, sizeof cc);
+
+    benc_hmac_init(&mac, mac_key, BENC_KEY_LEN);
+    benc_hmac_update(&mac, canon.p, canon.len);
+    benc_hmac_update(&mac, cipher, payload_len);
+    benc_hmac_final(&mac, tag);
+
+    if (opts->format == BENC_FMT_BINARY) {
+        uint8_t hdr9[9];
+
+        /* base64 encode canonical header into a dynamically sized buffer */
+        {
+            size_t need = 4 * ((canon.len + 2) / 3) + 1;
+            char *b64 = (char *)malloc(need);
+            if (!b64) { st = BENC_E_NOMEM; goto cleanup; }
+            if (api_b64_encode((const uint8_t *)canon.p, canon.len, b64, need) != 0) {
+                free(b64); st = BENC_E_INTERNAL; goto cleanup;
+            }
+            memcpy(hdr9, "BENC", 4);
+            hdr9[4] = BENC_FMT_V6;
+            api_put_be32(hdr9 + 5, (uint32_t)(need - 1));
+            if (sb_addn(&out, hdr9, 9) != 0 ||
+                sb_add(&out, b64) != 0) {
+                free(b64); st = BENC_E_NOMEM; goto cleanup;
+            }
+            free(b64);
+        }
+        if (sb_addn(&out, cipher, payload_len) != 0 ||
+            sb_addn(&out, tag, BENC_TAG_LEN) != 0) {
+            st = BENC_E_NOMEM;
+            goto cleanup;
+        }
+    } else {
+        char salt_b[32], nonce_b[32], name_b[4 * ((BENC_MAX_NAME + 2) / 3) + 8];
+        char itsz[24], size_s[24];
+        const char *cn = comp_name(h.comp);
+
+        if (api_b64_encode(h.salt, BENC_SALT_LEN, salt_b, sizeof salt_b) != 0 ||
+            api_b64_encode(h.nonce, BENC_NONCE_LEN, nonce_b, sizeof nonce_b) != 0 ||
+            api_b64_encode((const uint8_t *)h.name, h.name_len, name_b, sizeof name_b) != 0) {
+            st = BENC_E_INTERNAL;
+            goto cleanup;
+        }
+        snprintf(itsz, sizeof itsz, "%lu", h.iterations);
+        snprintf(size_s, sizeof size_s, "%llu", (unsigned long long)h.size);
+        if (sb_add(&out, BENC_BEGIN_FILE "\n") != 0) { st = BENC_E_NOMEM; goto cleanup; }
+        SB_FMT(&out, "Version: %u\n", h.version);
+        SB_FMT(&out, "KDF: %s\n", BENC_KDF_NAME);
+        SB_FMT(&out, "Iterations: %s\n", itsz);
+        SB_FMT(&out, "Cipher: %s\n", BENC_CIPHER_NAME);
+        SB_FMT(&out, "MAC: %s\n", BENC_MAC_NAME);
+        SB_FMT(&out, "Compression: %s\n", cn);
+        SB_FMT(&out, "Compression-Level: %d\n", h.level);
+        SB_FMT(&out, "Compression-Threads: %d\n", h.threads);
+        SB_FMT(&out, "Input: file\n");
+        SB_FMT(&out, "Mode: password\n");
+        SB_FMT(&out, "KEM: none\n");
+        SB_FMT(&out, "KEM-Public-Key: \n");
+        SB_FMT(&out, "KEM-Ciphertext: \n");
+        SB_FMT(&out, "Salt: %s\n", salt_b);
+        SB_FMT(&out, "Nonce: %s\n", nonce_b);
+        SB_FMT(&out, "Name: %s\n", name_b);
+        SB_FMT(&out, "Size: %s\n", size_s);
+        if (sb_add(&out, BENC_BEGIN_DATA "\n") != 0) { st = BENC_E_NOMEM; goto cleanup; }
+
+        /* base64 body = ciphertext || tag, wrapped 48 input bytes per line */
+        {
+            uint8_t all[128];
+            size_t body_len = payload_len + BENC_TAG_LEN;
+            uint8_t *body = (uint8_t *)malloc(body_len);
+            size_t off = 0;
+            if (!body) { st = BENC_E_NOMEM; goto cleanup; }
+            if (payload_len) memcpy(body, cipher, payload_len);
+            memcpy(body + payload_len, tag, BENC_TAG_LEN);
+            while (off < body_len) {
+                size_t chunk = body_len - off > BENC_B64_BLOCK ?
+                               BENC_B64_BLOCK : body_len - off;
+                size_t need = 4 * ((chunk + 2) / 3) + 2;
+                char *line = (char *)malloc(need);
+                if (!line) { free(body); st = BENC_E_NOMEM; goto cleanup; }
+                if (api_b64_encode(body + off, chunk, line, need) != 0) {
+                    free(line); free(body); st = BENC_E_INTERNAL; goto cleanup;
+                }
+                if (sb_add(&out, line) != 0 || sb_add(&out, "\n") != 0) {
+                    free(line); free(body); st = BENC_E_NOMEM; goto cleanup;
+                }
+                free(line);
+                off += chunk;
+            }
+            free(body);
+            (void)all;
+        }
+        if (sb_add(&out, BENC_END_DATA "\n") != 0 ||
+            sb_add(&out, BENC_END_FILE "\n") != 0) {
+            st = BENC_E_NOMEM;
+            goto cleanup;
+        }
     }
-    
-    benc_chacha20_init(chacha_ctx_buf, enc_key, nonce);
-    uint8_t *ciphertext = out + out_len;
-    if (api_write_data(&out, &out_len, &out_cap, input, input_len) != 0) {
-        rc = BENC_E_OUTPUT;
-        goto cleanup;
-    }
-    benc_chacha20_xor(chacha_ctx_buf, ciphertext, input_len);
-    
-    benc_hmac_init(hmac_ctx_buf, mac_key, BENC_KEY_LEN);
-    benc_hmac_update(hmac_ctx_buf, out, API_HEADER_SIZE - BENC_TAG_LEN);
-    benc_hmac_update(hmac_ctx_buf, ciphertext, input_len);
-    benc_hmac_final(hmac_ctx_buf, tag);
-    
-    if (api_write_data(&out, &out_len, &out_cap, tag, BENC_TAG_LEN) != 0) {
-        rc = BENC_E_OUTPUT;
-        goto cleanup;
-    }
-    
-    memcpy(out + API_TAG_OFFSET, tag, BENC_TAG_LEN);
-    
-    *output = out;
-    *output_len = out_len;
-    out = NULL;
-    rc = BENC_OK;
+
+    *output = (uint8_t *)out.p;
+    *output_len = out.len;
+    out.p = NULL;
+    rc = 0;
 
 cleanup:
-    if (out) free(out);
-    if (hmac_ctx_buf) { benc_wipe(hmac_ctx_buf, sizeof(benc_hmac_ctx)); free(hmac_ctx_buf); }
-    if (chacha_ctx_buf) { benc_wipe(chacha_ctx_buf, sizeof(benc_chacha20_ctx)); free(chacha_ctx_buf); }
+    free(canon.p);
+    free(out.p);
+    free(payload);
+    free(cipher);
     benc_wipe(enc_key, sizeof enc_key);
     benc_wipe(mac_key, sizeof mac_key);
     benc_wipe(tag, sizeof tag);
-    return rc;
+    return rc == 0 ? BENC_OK : st;
 }
 
+/* ------------------------------------------------------------------ */
+/* memory decryption                                                   */
+/* ------------------------------------------------------------------ */
+
 static benc_status api_decrypt_mem(const uint8_t *input, size_t input_len,
-                                    const api_decrypt_opts *opts,
-                                    uint8_t **output, size_t *output_len,
-                                    benc_info *info)
+                                   const benc_decrypt_opts *opts,
+                                   uint8_t **output, size_t *output_len,
+                                   benc_info *info)
 {
-    if (!input || !output || !output_len) return BENC_E_INVALID_ARG;
-    if (input_len < API_HEADER_SIZE + BENC_TAG_LEN) return BENC_E_FORMAT;
-    
-    uint32_t version, iterations;
-    uint8_t salt[BENC_SALT_LEN], nonce[BENC_NONCE_LEN], tag[BENC_TAG_LEN];
-    uint64_t payload_len;
-    
-    if (api_read_header(input, input_len, &version, &iterations, salt, nonce, &payload_len, tag) != 0) {
+    api_header h;
+    char *canon = NULL;
+    size_t canon_len = 0, body_off = 0;
+    uint8_t *body = NULL;
+    size_t body_len = 0;
+    const uint8_t *cipher;
+    size_t cipher_len;
+    const uint8_t *tag;
+    uint8_t enc_key[BENC_KEY_LEN], mac_key[BENC_KEY_LEN];
+    uint8_t computed[BENC_TAG_LEN];
+    benc_hmac_ctx mac;
+    benc_chacha20_ctx cc;
+    uint8_t *plain = NULL;
+    size_t plain_len = 0;
+    uint8_t *final = NULL;
+    size_t final_len = 0;
+    benc_status st = BENC_OK;
+    int is_text;
+
+    if (!input || !output || !output_len)
+        return BENC_E_INVALID_ARG;
+    if (!opts || !opts->password || opts->password_len == 0)
+        return BENC_E_PASSWORD;
+    if (opts->kem_secret_key)
+        return BENC_E_UNSUPPORTED;
+    if (opts->env && (opts->env->alloc || opts->env->realloc || opts->env->free))
+        return BENC_E_UNSUPPORTED;
+
+    /* detect container kind */
+    if (input_len >= 4 && memcmp(input, "BENC", 4) == 0) {
+        is_text = 0;
+        if (parse_bin_header(input, input_len, &h, &body_off,
+                             &canon, &canon_len) != 0)
+            return BENC_E_FORMAT;
+    } else if (input_len >= strlen(BENC_BEGIN_FILE) &&
+               memcmp(input, BENC_BEGIN_FILE, strlen(BENC_BEGIN_FILE)) == 0) {
+        is_text = 1;
+        if (parse_text_header(input, input_len, &h, &body_off,
+                              &canon, &canon_len) != 0)
+            return BENC_E_FORMAT;
+    } else {
         return BENC_E_FORMAT;
     }
-    if (version != API_VERSION) return BENC_E_UNSUPPORTED;
-    if (input_len != API_HEADER_SIZE + payload_len + BENC_TAG_LEN) return BENC_E_FORMAT;
-    
-    const uint8_t *ciphertext = input + API_HEADER_SIZE;
-    
-    uint8_t enc_key[BENC_KEY_LEN], mac_key[BENC_KEY_LEN];
-    uint8_t computed_tag[BENC_TAG_LEN];
-    benc_hmac_ctx *hmac_ctx_buf = malloc(sizeof(benc_hmac_ctx));
-    benc_chacha20_ctx *chacha_ctx_buf = malloc(sizeof(benc_chacha20_ctx));
-    uint8_t *out = NULL;
-    benc_status rc = BENC_OK;
-    
-    if (!hmac_ctx_buf || !chacha_ctx_buf) {
-        rc = BENC_E_NOMEM;
+
+    if (h.mode != 0 || h.kem_alg != 0 || h.archive) {
+        st = BENC_E_UNSUPPORTED;
         goto cleanup;
     }
-    
-    benc_pbkdf2_sha256(opts->password, opts->password_len,
-                       salt, BENC_SALT_LEN,
-                       iterations,
-                       enc_key, BENC_KEY_LEN * 2, NULL);
-    memcpy(mac_key, enc_key + BENC_KEY_LEN, BENC_KEY_LEN);
-    
-    benc_hmac_init(hmac_ctx_buf, mac_key, BENC_KEY_LEN);
-    benc_hmac_update(hmac_ctx_buf, input, API_HEADER_SIZE - BENC_TAG_LEN);
-    benc_hmac_update(hmac_ctx_buf, ciphertext, payload_len);
-    benc_hmac_final(hmac_ctx_buf, computed_tag);
-    
-    if (!benc_ct_equal(computed_tag, tag, BENC_TAG_LEN)) {
-        rc = BENC_E_AUTH;
+    if (h.version < BENC_FMT_V4 || h.version > BENC_FMT_V6) {
+        st = BENC_E_UNSUPPORTED;
         goto cleanup;
     }
-    
-    out = malloc(payload_len + 1);
-    if (!out) {
-        rc = BENC_E_NOMEM;
+
+    if (is_text) {
+        if (decode_text_body(input, input_len, body_off, &body, &body_len) != 0) {
+            st = BENC_E_FORMAT;
+            goto cleanup;
+        }
+    } else {
+        if (input_len < body_off + BENC_TAG_LEN) {
+            st = BENC_E_FORMAT;
+            goto cleanup;
+        }
+        body_len = input_len - body_off;
+        body = (uint8_t *)malloc(body_len);
+        if (!body) { st = BENC_E_NOMEM; goto cleanup; }
+        memcpy(body, input + body_off, body_len);
+    }
+
+    if (body_len < BENC_TAG_LEN) {
+        st = BENC_E_FORMAT;
         goto cleanup;
     }
-    memcpy(out, ciphertext, payload_len);
-    
-    benc_chacha20_init(chacha_ctx_buf, enc_key, nonce);
-    benc_chacha20_xor(chacha_ctx_buf, out, payload_len);
-    
-    *output = out;
-    *output_len = payload_len;
-    out = NULL;
-    rc = BENC_OK;
-    
+    cipher = body;
+    cipher_len = body_len - BENC_TAG_LEN;
+    tag = body + cipher_len;
+
+    if (h.size_known && h.size != cipher_len) {
+        st = (cipher_len < h.size) ? BENC_E_FORMAT : BENC_E_FORMAT;
+        goto cleanup;
+    }
+
+    derive_file_keys(opts->password, opts->password_len, &h, enc_key, mac_key);
+
+    benc_hmac_init(&mac, mac_key, BENC_KEY_LEN);
+    benc_hmac_update(&mac, canon, canon_len);
+    benc_hmac_update(&mac, cipher, cipher_len);
+    benc_hmac_final(&mac, computed);
+    if (!benc_ct_equal(computed, tag, BENC_TAG_LEN)) {
+        st = BENC_E_AUTH;
+        goto cleanup;
+    }
+
+    plain = (uint8_t *)malloc(cipher_len ? cipher_len : 1);
+    if (!plain) { st = BENC_E_NOMEM; goto cleanup; }
+    if (cipher_len)
+        memcpy(plain, cipher, cipher_len);
+    benc_chacha20_init(&cc, enc_key, h.nonce);
+    benc_chacha20_xor(&cc, plain, cipher_len);
+    benc_wipe(&cc, sizeof cc);
+    plain_len = cipher_len;
+
+    if (h.comp == BENC_COMP_NONE) {
+        final = plain;
+        final_len = plain_len;
+        plain = NULL;
+    } else if (h.comp == BENC_COMP_LZMA2) {
+        uint8_t *dec = NULL;
+        size_t dec_len = 0;
+        if (benc_lzma2_decode_mem(plain, plain_len, &dec, &dec_len, NULL, NULL) != 0) {
+            st = BENC_E_CODEC;
+            goto cleanup;
+        }
+        final = dec;
+        final_len = dec_len;
+    } else if (h.comp == BENC_COMP_ZSTD) {
+        uint8_t *dec = NULL;
+        size_t dec_len = 0;
+        if (benc_zstd_decode_mem(plain, plain_len, &dec, &dec_len, NULL, NULL) != 0) {
+            st = BENC_E_CODEC;
+            goto cleanup;
+        }
+        final = dec;
+        final_len = dec_len;
+    } else {
+        st = BENC_E_UNSUPPORTED;
+        goto cleanup;
+    }
+
+    if (opts->limits &&
+        opts->limits->max_output_bytes != BENC_UNLIMITED &&
+        (uint64_t)final_len > opts->limits->max_output_bytes) {
+        st = BENC_E_LIMIT;
+        goto cleanup;
+    }
+    if (final_len > BENC_MAX_DECOMP) {
+        st = BENC_E_LIMIT;
+        goto cleanup;
+    }
+
+    *output = final;
+    *output_len = final_len;
+    final = NULL;
+
     if (info) {
+        memset(info, 0, sizeof *info);
         info->struct_size = sizeof(benc_info);
-        info->flags = 0;
-        info->container_version = API_VERSION;
-        info->format = BENC_FMT_BINARY;
+        info->container_version = (int32_t)h.version;
+        info->format = is_text ? BENC_FMT_TEXT : BENC_FMT_BINARY;
         info->mode = BENC_MODE_PASSWORD;
-        info->compression = BENC_COMP_NONE;
-        info->level = 0;
-        info->iterations = iterations;
-        info->input = 0;
-        info->payload_size = payload_len;
-        info->has_name = 0;
-        info->name[0] = '\0';
-        info->name_len = 0;
-        info->kem_alg = 0;
+        info->compression = h.comp;
+        info->level = h.level;
+        info->iterations = (uint32_t)h.iterations;
+        info->input = h.archive ? 1 : 0;
+        info->payload_size = final_len;
+        info->has_name = h.name_len > 0;
+        if (h.name_len) {
+            memcpy(info->name, h.name, h.name_len);
+            info->name[h.name_len] = '\0';
+            info->name_len = h.name_len;
+        }
+        info->kem_alg = h.kem_alg;
     }
 
 cleanup:
-    if (out) free(out);
-    if (hmac_ctx_buf) { benc_wipe(hmac_ctx_buf, sizeof(benc_hmac_ctx)); free(hmac_ctx_buf); }
-    if (chacha_ctx_buf) { benc_wipe(chacha_ctx_buf, sizeof(benc_chacha20_ctx)); free(chacha_ctx_buf); }
+    free(canon);
+    free(body);
+    free(plain);
+    free(final);
     benc_wipe(enc_key, sizeof enc_key);
     benc_wipe(mac_key, sizeof mac_key);
-    benc_wipe(computed_tag, sizeof computed_tag);
-    return rc;
+    benc_wipe(computed, sizeof computed);
+    return st;
 }
+
+/* ------------------------------------------------------------------ */
+/* public encryption / decryption entry points                         */
+/* ------------------------------------------------------------------ */
 
 BENC_API size_t benc_encrypt_bound(size_t input_len, const benc_encrypt_opts *opts)
 {
-    (void)opts;
-    return input_len + API_HEADER_SIZE + BENC_TAG_LEN + 256;
+    /* header + tag + base64 expansion + worst-case container framing */
+    size_t base;
+    size_t extra = input_len / 8 + 4096;
+
+    if (input_len > (size_t)-1 - extra)
+        return 0;
+    base = input_len + extra;
+    if (opts && opts->format == BENC_FMT_TEXT) {
+        size_t b64 = (input_len * 4) / 3 + 128;
+        if (base > (size_t)-1 - b64)
+            return 0;
+        base += b64;
+    }
+    return base + 8192;
 }
 
 BENC_API benc_status benc_encrypt(const uint8_t *input, size_t input_len,
                                    const benc_encrypt_opts *opts, benc_buf *output)
 {
-    api_encrypt_opts api_opts;
-    api_encrypt_opts_from_public(opts, &api_opts);
-    
-    uint8_t *out_data = NULL;
+    uint8_t *out = NULL;
     size_t out_len = 0;
-    benc_status rc = api_encrypt_mem(input, input_len, &api_opts, &out_data, &out_len);
-    
-    if (rc == BENC_OK && output) {
-        output->data = out_data;
+    benc_status rc;
+
+    if (!output)
+        return BENC_E_INVALID_ARG;
+    rc = api_encrypt_mem(input, input_len, opts, &out, &out_len);
+    if (rc == BENC_OK) {
+        output->data = out;
         output->len = out_len;
         output->cap = out_len;
         output->free_fn = NULL;
         output->free_ctx = NULL;
-    } else if (out_data) {
-        free(out_data);
     }
-    
     return rc;
 }
 
@@ -596,23 +1421,20 @@ BENC_API benc_status benc_decrypt(const uint8_t *input, size_t input_len,
                                    const benc_decrypt_opts *opts, benc_buf *output,
                                    benc_info *info)
 {
-    api_decrypt_opts api_opts;
-    api_decrypt_opts_from_public(opts, &api_opts);
-    
-    uint8_t *out_data = NULL;
+    uint8_t *out = NULL;
     size_t out_len = 0;
-    benc_status rc = api_decrypt_mem(input, input_len, &api_opts, &out_data, &out_len, info);
-    
-    if (rc == BENC_OK && output) {
-        output->data = out_data;
+    benc_status rc;
+
+    if (!output)
+        return BENC_E_INVALID_ARG;
+    rc = api_decrypt_mem(input, input_len, opts, &out, &out_len, info);
+    if (rc == BENC_OK) {
+        output->data = out;
         output->len = out_len;
         output->cap = out_len;
         output->free_fn = NULL;
         output->free_ctx = NULL;
-    } else if (out_data) {
-        free(out_data);
     }
-    
     return rc;
 }
 
@@ -620,23 +1442,22 @@ BENC_API benc_status benc_encrypt_into(const uint8_t *input, size_t input_len,
                                         const benc_encrypt_opts *opts,
                                         uint8_t *output, size_t output_cap, size_t *output_len)
 {
-    api_encrypt_opts api_opts;
-    api_encrypt_opts_from_public(opts, &api_opts);
-    
-    uint8_t *out_data = NULL;
-    size_t out_len = 0;
-    benc_status rc = api_encrypt_mem(input, input_len, &api_opts, &out_data, &out_len);
-    
+    uint8_t *tmp = NULL;
+    size_t tmp_len = 0;
+    benc_status rc;
+
+    if (!output || !output_len)
+        return BENC_E_INVALID_ARG;
+    rc = api_encrypt_mem(input, input_len, opts, &tmp, &tmp_len);
     if (rc == BENC_OK) {
-        if (out_len > output_cap) {
-            free(out_data);
+        if (tmp_len > output_cap) {
+            free(tmp);
             return BENC_E_BUFFER_TOO_SMALL;
         }
-        memcpy(output, out_data, out_len);
-        *output_len = out_len;
-        free(out_data);
+        memcpy(output, tmp, tmp_len);
+        *output_len = tmp_len;
+        free(tmp);
     }
-    
     return rc;
 }
 
@@ -645,90 +1466,98 @@ BENC_API benc_status benc_decrypt_into(const uint8_t *input, size_t input_len,
                                         uint8_t *output, size_t output_cap, size_t *output_len,
                                         benc_info *info)
 {
-    api_decrypt_opts api_opts;
-    api_decrypt_opts_from_public(opts, &api_opts);
-    
-    uint8_t *out_data = NULL;
-    size_t out_len = 0;
-    benc_status rc = api_decrypt_mem(input, input_len, &api_opts, &out_data, &out_len, info);
-    
+    uint8_t *tmp = NULL;
+    size_t tmp_len = 0;
+    benc_status rc;
+
+    if (!output || !output_len)
+        return BENC_E_INVALID_ARG;
+    rc = api_decrypt_mem(input, input_len, opts, &tmp, &tmp_len, info);
     if (rc == BENC_OK) {
-        if (out_len > output_cap) {
-            free(out_data);
+        if (tmp_len > output_cap) {
+            free(tmp);
             return BENC_E_BUFFER_TOO_SMALL;
         }
-        memcpy(output, out_data, out_len);
-        *output_len = out_len;
-        free(out_data);
+        if (tmp_len)
+            memcpy(output, tmp, tmp_len);
+        *output_len = tmp_len;
+        free(tmp);
     }
-    
     return rc;
 }
 
 BENC_API benc_status benc_encrypt_string(const char *input, const char *password,
                                           const benc_encrypt_opts *opts, benc_buf *output)
 {
-    benc_encrypt_opts local_opts = *opts;
-    local_opts.password = (const uint8_t *)password;
-    local_opts.password_len = strlen(password);
-    return benc_encrypt((const uint8_t *)input, strlen(input), &local_opts, output);
+    benc_encrypt_opts o;
+
+    if (!input || !password || !output)
+        return BENC_E_INVALID_ARG;
+    if (opts)
+        o = *opts;
+    else
+        benc_encrypt_opts_init(&o);
+    o.password = (const uint8_t *)password;
+    o.password_len = strlen(password);
+    /* The string API always emits a text container so the result is a
+     * NUL-terminated C string. */
+    o.format = BENC_FMT_TEXT;
+    return benc_encrypt((const uint8_t *)input, strlen(input), &o, output);
 }
 
 BENC_API benc_status benc_decrypt_string(const char *input, const char *password,
                                           benc_buf *output)
 {
-    benc_decrypt_opts opts;
-    benc_decrypt_opts_init(&opts);
-    opts.password = (const uint8_t *)password;
-    opts.password_len = strlen(password);
-    return benc_decrypt((const uint8_t *)input, strlen(input), &opts, output, NULL);
+    benc_decrypt_opts o;
+
+    if (!input || !password || !output)
+        return BENC_E_INVALID_ARG;
+    benc_decrypt_opts_init(&o);
+    o.password = (const uint8_t *)password;
+    o.password_len = strlen(password);
+    return benc_decrypt((const uint8_t *)input, strlen(input), &o, output, NULL);
 }
+
+/* ------------------------------------------------------------------ */
+/* compression                                                         */
+/* ------------------------------------------------------------------ */
 
 BENC_API benc_status benc_compress(void *ctx, int codec, int level, int threads,
                                     const uint8_t *input, size_t input_len,
                                     benc_buf *output, void *progress_ctx,
                                     benc_progress_fn progress, void *progress_user)
 {
-    (void)ctx; (void)progress_ctx; (void)progress_user;
-    
-    const char *src = "/tmp/benc_compress_in";
-    const char *dst = "/tmp/benc_compress_out";
-    
-    FILE *f = fopen(src, "wb");
-    if (!f) return BENC_E_INPUT;
-    fwrite(input, 1, input_len, f);
-    fclose(f);
-    
+    uint8_t *out = NULL;
+    size_t out_len = 0;
     int rc;
+
+    (void)ctx; (void)threads; (void)progress_ctx;
+    if (!output || (input_len && !input))
+        return BENC_E_INVALID_ARG;
     if (codec == BENC_COMP_LZMA2) {
-        rc = benc_lzma2_encode(src, dst, level, threads, progress, progress_user);
+        rc = benc_lzma2_encode_mem(input, input_len, &out, &out_len, level,
+                                   progress, progress_user);
     } else if (codec == BENC_COMP_ZSTD) {
-        rc = benc_zstd_encode(src, dst, level, threads, progress, progress_user);
+        rc = benc_zstd_encode_mem(input, input_len, &out, &out_len, level,
+                                  progress, progress_user);
+    } else if (codec == BENC_COMP_NONE) {
+        out = (uint8_t *)malloc(input_len ? input_len : 1);
+        if (!out)
+            return BENC_E_NOMEM;
+        if (input_len)
+            memcpy(out, input, input_len);
+        out_len = input_len;
+        rc = 0;
     } else {
-        rc = -1;
+        return BENC_E_UNSUPPORTED;
     }
-    
-    if (rc != 0) return BENC_E_CODEC;
-    
-    f = fopen(dst, "rb");
-    if (!f) return BENC_E_OUTPUT;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    
-    output->data = malloc(sz + 1);
-    if (!output->data) {
-        fclose(f);
-        return BENC_E_NOMEM;
-    }
-    output->len = fread(output->data, 1, sz, f);
-    output->cap = output->len;
+    if (rc != 0 || !out)
+        return BENC_E_CODEC;
+    output->data = out;
+    output->len = out_len;
+    output->cap = out_len;
     output->free_fn = NULL;
     output->free_ctx = NULL;
-    fclose(f);
-    
-    remove(src);
-    remove(dst);
     return BENC_OK;
 }
 
@@ -737,97 +1566,210 @@ BENC_API benc_status benc_decompress(void *ctx, int codec,
                                       benc_buf *output, void *progress_ctx,
                                       benc_progress_fn progress, void *progress_user)
 {
-    (void)ctx; (void)progress_ctx; (void)progress_user;
-    
-    const char *src = "/tmp/benc_decompress_in";
-    const char *dst = "/tmp/benc_decompress_out";
-    
-    FILE *f = fopen(src, "wb");
-    if (!f) return BENC_E_INPUT;
-    fwrite(input, 1, input_len, f);
-    fclose(f);
-    
+    uint8_t *out = NULL;
+    size_t out_len = 0;
     int rc;
+
+    (void)ctx; (void)progress_ctx;
+    if (!output || (input_len && !input))
+        return BENC_E_INVALID_ARG;
     if (codec == BENC_COMP_LZMA2) {
-        rc = benc_lzma2_decode(src, dst, progress, progress_user);
+        rc = benc_lzma2_decode_mem(input, input_len, &out, &out_len,
+                                   progress, progress_user);
     } else if (codec == BENC_COMP_ZSTD) {
-        rc = benc_zstd_decode(src, dst, progress, progress_user);
+        rc = benc_zstd_decode_mem(input, input_len, &out, &out_len,
+                                  progress, progress_user);
+    } else if (codec == BENC_COMP_NONE) {
+        out = (uint8_t *)malloc(input_len ? input_len : 1);
+        if (!out)
+            return BENC_E_NOMEM;
+        if (input_len)
+            memcpy(out, input, input_len);
+        out_len = input_len;
+        rc = 0;
     } else {
-        rc = -1;
+        return BENC_E_UNSUPPORTED;
     }
-    
-    if (rc != 0) return BENC_E_CODEC;
-    
-    f = fopen(dst, "rb");
-    if (!f) return BENC_E_OUTPUT;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    
-    output->data = malloc(sz + 1);
-    if (!output->data) {
-        fclose(f);
-        return BENC_E_NOMEM;
-    }
-    output->len = fread(output->data, 1, sz, f);
-    output->cap = output->len;
+    if (rc != 0 || !out)
+        return BENC_E_CODEC;
+    output->data = out;
+    output->len = out_len;
+    output->cap = out_len;
     output->free_fn = NULL;
     output->free_ctx = NULL;
-    fclose(f);
-    
-    remove(src);
-    remove(dst);
     return BENC_OK;
 }
 
+/* ------------------------------------------------------------------ */
+/* inspection / verification / selftest                                */
+/* ------------------------------------------------------------------ */
+
 BENC_API benc_status benc_container_info(const uint8_t *data, size_t len, benc_info *info)
 {
-    if (!data || !info) return BENC_E_INVALID_ARG;
-    if (len < API_HEADER_SIZE) return BENC_E_FORMAT;
-    
-    uint32_t version, iterations;
-    uint8_t salt[BENC_SALT_LEN], nonce[BENC_NONCE_LEN], tag[BENC_TAG_LEN];
-    uint64_t payload_len;
-    
-    if (api_read_header(data, len, &version, &iterations, salt, nonce, &payload_len, tag) != 0) {
+    api_header h;
+    char *canon = NULL;
+    size_t canon_len = 0, body_off = 0;
+    int is_text;
+
+    if (!data || !info)
+        return BENC_E_INVALID_ARG;
+    if (len >= 4 && memcmp(data, "BENC", 4) == 0) {
+        is_text = 0;
+        if (parse_bin_header(data, len, &h, &body_off, &canon, &canon_len) != 0)
+            return BENC_E_FORMAT;
+    } else if (len >= strlen(BENC_BEGIN_FILE) &&
+               memcmp(data, BENC_BEGIN_FILE, strlen(BENC_BEGIN_FILE)) == 0) {
+        is_text = 1;
+        if (parse_text_header(data, len, &h, &body_off, &canon, &canon_len) != 0)
+            return BENC_E_FORMAT;
+    } else {
         return BENC_E_FORMAT;
     }
-    if (version != API_VERSION) return BENC_E_UNSUPPORTED;
-    
+    free(canon);
+
+    memset(info, 0, sizeof *info);
     info->struct_size = sizeof(benc_info);
-    info->flags = 0;
-    info->container_version = API_VERSION;
-    info->format = BENC_FMT_BINARY;
-    info->mode = BENC_MODE_PASSWORD;
-    info->compression = BENC_COMP_NONE;
-    info->level = 0;
-    info->iterations = iterations;
-    info->input = 0;
-    info->payload_size = payload_len;
-    info->has_name = 0;
-    info->name[0] = '\0';
-    info->name_len = 0;
-    info->kem_alg = 0;
-    
+    info->container_version = (int32_t)h.version;
+    info->format = is_text ? BENC_FMT_TEXT : BENC_FMT_BINARY;
+    info->mode = (benc_mode)h.mode;
+    info->compression = h.comp;
+    info->level = h.level;
+    info->iterations = (uint32_t)h.iterations;
+    info->input = h.archive ? 1 : 0;
+    info->payload_size = h.size_known ? h.size : 0;
+    info->has_name = h.name_len > 0;
+    if (h.name_len) {
+        memcpy(info->name, h.name, h.name_len);
+        info->name[h.name_len] = '\0';
+        info->name_len = h.name_len;
+    }
+    info->kem_alg = h.kem_alg;
     return BENC_OK;
 }
 
 BENC_API benc_status benc_container_verify(const uint8_t *data, size_t len,
                                             const benc_decrypt_opts *opts)
 {
-    api_decrypt_opts api_opts;
-    api_decrypt_opts_from_public(opts, &api_opts);
-    
-    uint8_t *out_data = NULL;
+    uint8_t *out = NULL;
     size_t out_len = 0;
-    benc_status rc = api_decrypt_mem(data, len, &api_opts, &out_data, &out_len, NULL);
-    
-    if (out_data) free(out_data);
+    benc_status rc;
+
+    rc = api_decrypt_mem(data, len, opts, &out, &out_len, NULL);
+    if (out) {
+        benc_wipe(out, out_len);
+        free(out);
+    }
     return rc;
+}
+
+static int selftest_chacha(void)
+{
+    static const uint8_t expect[16] = {
+        0x6f, 0xee, 0x94, 0x04, 0x02, 0x1d, 0x01, 0xb4,
+        0x8e, 0x93, 0x5f, 0x45, 0xcc, 0xff, 0x58, 0xf6
+    };
+    uint8_t key[32], nonce[8], d[128];
+    benc_chacha20_ctx c;
+    int i;
+
+    for (i = 0; i < 32; i++) key[i] = (uint8_t)(i * 7);
+    for (i = 0; i < 8; i++) nonce[i] = (uint8_t)(i + 1);
+    memset(d, 0, sizeof d);
+    benc_chacha20_init(&c, key, nonce);
+    benc_chacha20_xor(&c, d, sizeof d);
+    return memcmp(d, expect, 16) == 0;
+}
+
+static int selftest_sha_hmac_pbkdf2(void)
+{
+    static const uint8_t sha_abc[32] = {
+        0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
+        0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
+    };
+    static const uint8_t hmac_exp[32] = {
+        0xb0,0x34,0x4c,0x61,0xd8,0xdb,0x38,0x53,0x5c,0xa8,0xaf,0xce,0xaf,0x0b,0xf1,0x2b,
+        0x88,0x1d,0xc2,0x00,0xc9,0x83,0x3d,0xa7,0x26,0xe9,0x37,0x6c,0x2e,0x32,0xcf,0xf7
+    };
+    static const uint8_t pbkdf2_exp[64] = {
+        0x55,0xac,0x04,0x6e,0x56,0xe3,0x08,0x9f,0xec,0x16,0x91,0xc2,0x25,0x44,0xb6,0x05,
+        0xf9,0x41,0x85,0x21,0x6d,0xde,0x04,0x65,0xe6,0x8b,0x9d,0x57,0xc2,0x0d,0xac,0xbc,
+        0x49,0xca,0x9c,0xcc,0xf1,0x79,0xb6,0x45,0x99,0x16,0x64,0xb3,0x9d,0x77,0xef,0x31,
+        0x7c,0x71,0xb8,0x45,0xb1,0xe3,0x0b,0xd5,0x09,0x11,0x20,0x41,0xd3,0xa1,0x97,0x83
+    };
+    uint8_t d[64], key[20];
+    benc_sha256_ctx s;
+    benc_hmac_ctx h;
+    int ok = 1;
+
+    benc_sha256_init(&s);
+    benc_sha256_update(&s, "abc", 3);
+    benc_sha256_final(&s, d);
+    if (memcmp(d, sha_abc, 32) != 0) ok = 0;
+
+    memset(key, 0x0b, sizeof key);
+    benc_hmac_init(&h, key, sizeof key);
+    benc_hmac_update(&h, "Hi There", 8);
+    benc_hmac_final(&h, d);
+    if (memcmp(d, hmac_exp, 32) != 0) ok = 0;
+
+    benc_pbkdf2_sha256((const uint8_t *)"passwd", 6,
+                       (const uint8_t *)"salt", 4, 1, d, 64, NULL);
+    if (memcmp(d, pbkdf2_exp, 64) != 0) ok = 0;
+    benc_wipe(d, sizeof d);
+    benc_wipe(key, sizeof key);
+    return ok;
 }
 
 BENC_API benc_status benc_selftest(char *buf, size_t buf_len, size_t *written)
 {
-    (void)buf; (void)buf_len; (void)written;
-    return BENC_E_UNSUPPORTED;
+    benc_status rc = BENC_OK;
+    int ok;
+
+    ok = selftest_chacha();
+    if (ok)
+        rc = selftest_sha_hmac_pbkdf2() ? BENC_OK : BENC_E_SELFTEST;
+    else
+        rc = BENC_E_SELFTEST;
+
+    if (rc == BENC_OK) {
+        /* end-to-end container round trip with cheap derived parameters */
+        benc_encrypt_opts eo;
+        benc_decrypt_opts dobj;
+        benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+        static const uint8_t msg[70] = "benc selftest payload with 64-byte block boundary 0123456789";
+
+        benc_encrypt_opts_init(&eo);
+        eo.password = (const uint8_t *)"selftest";
+        eo.password_len = 8;
+        eo.iterations = 10;
+        eo.compression = BENC_COMP_NONE;
+        eo.format = BENC_FMT_BINARY;
+        if (benc_encrypt(msg, sizeof msg, &eo, &enc) != BENC_OK ||
+            enc.len == 0) {
+            benc_buf_free(&enc);
+            return BENC_E_SELFTEST;
+        }
+        benc_decrypt_opts_init(&dobj);
+        dobj.password = (const uint8_t *)"selftest";
+        dobj.password_len = 8;
+        if (benc_decrypt(enc.data, enc.len, &dobj, &dec, NULL) != BENC_OK ||
+            dec.len != sizeof msg || memcmp(dec.data, msg, sizeof msg) != 0)
+            rc = BENC_E_SELFTEST;
+        benc_buf_free_secure(&enc);
+        benc_buf_free_secure(&dec);
+    }
+
+    if (buf && buf_len) {
+        int n = snprintf(buf, buf_len, "selftest: %s\n",
+                         rc == BENC_OK ? "all checks passed" : "FAILED");
+        if (n < 0)
+            n = 0;
+        if ((size_t)n >= buf_len)
+            n = (int)buf_len - 1;
+        if (written)
+            *written = (size_t)n;
+    } else if (written) {
+        *written = 0;
+    }
+    return rc;
 }

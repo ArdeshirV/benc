@@ -504,8 +504,17 @@ target_link_libraries(myapp PRIVATE libbenc::libbenc)
 <a id="libbenc-api"></a>
 ## 📚 مرجع API libbenc
 
-همهٔ توابع در `<benc/benc.h>` اعلان شده‌اند (و `<benc/benc_fs.h>` برای
-helperهای filesystem). همه‌چیز C99، `extern "C"`-safe و thread-safe است.
+همهٔ توابع در هدرهای عمومی زیر `include/benc/` اعلان شده‌اند:
+`benc.h` (هسته و API حافظه)، `benc_codecs.h` (فشرده‌سازی)،
+`benc_kem.h` (ML-KEM-768)، `benc_tar.h`، `benc_crypto.h`، `benc_version.h`
+و `benc_export.h`. همه‌چیز C99 و `extern "C"`-safe است.
+
+API حافظه همان فرمت ظرف BENC نسخهٔ ۵/۶ را تولید و مصرف می‌کند که CLI
+تولید می‌کند، بنابراین فایل‌ها میان کتابخانه و `benc` قابل تبادل‌اند.
+حالت‌های KEM/PQ و hybrid در API حافظه پیاده‌سازی نشده و
+`BENC_E_UNSUPPORTED` برمی‌گردانند؛ برای آن‌ها از CLI (`--kem` / `--key`)
+استفاده کنید. تخصیص‌دهندهٔ سفارشی (`benc_env->alloc/free`) نیز فعلاً
+پشتیبانی نمی‌شود و `BENC_E_UNSUPPORTED` می‌دهد.
 
 ### کدهای status
 
@@ -647,24 +656,21 @@ benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* فقط authenticate، بدون نوشتن */
 ```
 
-### Tar در RAM
-
-```c
-benc_status benc_tar_read(const void *env, const uint8_t *tar, size_t len,
-    int (*visit)(const void*, void*), void *user, void *limits);
-```
-
 ### کلیدها
 
 ```c
-benc_status benc_kem_keygen(const void *env,
-    uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN], uint8_t sk[BENC_KEM_SECRET_KEY_LEN]);
-benc_status benc_kem_encapsulate(const void *env, uint8_t *ct, size_t *ctlen,
-    uint8_t *ss, size_t *sslen, const uint8_t *pk, size_t pklen);
-benc_status benc_kem_decapsulate(const void *env, uint8_t *ss, size_t *sslen,
-    const uint8_t *ct, size_t ctlen, const uint8_t *sk, size_t sklen);
-benc_status benc_kem_fingerprint(const uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN],
-    char out_hex[17]);
+benc_kem *benc_kem_new(const char *alg);          /* "ml-kem-768" */
+void      benc_kem_free(benc_kem *kem);
+int benc_kem_keypair(benc_kem *kem, uint8_t *pk, size_t *pklen,
+                     uint8_t *sk, size_t *sklen);
+int benc_kem_encapsulate(benc_kem *kem, uint8_t *ct, size_t *ctlen,
+                         uint8_t *ss, size_t *sslen,
+                         const uint8_t *pk, size_t pklen);
+int benc_kem_decapsulate(benc_kem *kem, uint8_t *ss, size_t *sslen,
+                         const uint8_t *ct, size_t ctlen,
+                         const uint8_t *sk, size_t sklen);
+benc_status benc_kem_keygen(void *ctx, uint8_t pk[1184], uint8_t sk[2400]);
+benc_status benc_kem_fingerprint(const uint8_t pk[1184], char out_hex[17]);
 ```
 
 ### ابزارها
@@ -685,18 +691,11 @@ void        benc_encrypt_opts_init(benc_encrypt_opts *o);
 void        benc_decrypt_opts_init(benc_decrypt_opts *o);
 ```
 
-### ماژول Filesystem (`benc_fs.h`, `WITH_FS=1`)
+### فایل و پوشه
 
-```c
-benc_status benc_encrypt_file(const char *in, const char *out,
-    const benc_encrypt_opts *opts, const void *fs_opts);
-benc_status benc_decrypt_file(const char *in, const char *out,
-    const benc_decrypt_opts *opts, const void *fs_opts);
-benc_status benc_encrypt_dir(const char *dir, const char *out,
-    const benc_encrypt_opts *opts, const void *fs_opts);
-benc_status benc_decrypt_dir(const char *in, const char *dest,
-    const benc_decrypt_opts *opts, const void *fs_opts);
-```
+رمزگذاری فایل و پوشه توسط CLI `benc` ارائه می‌شود (که همان کد و همان
+فرمت ظرف `libbenc` را به کار می‌برد). کتابخانه هدر `benc_fs.h` ندارد؛
+برای مسیرها از CLI و برای بافرها از API حافظه استفاده کنید.
 
 ### متغیرهای محیطی
 

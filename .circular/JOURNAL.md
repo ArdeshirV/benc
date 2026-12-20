@@ -115,3 +115,21 @@
 - Complete circular records
 - Final diff review
 - Git commit, merge, push
+
+## 2026-12-20 — v1.11.0 critical repair
+
+- Audited live source; confirmed B-001..B-016 (see PROBLEMS.md).
+- Root cause B-001: `benc_chacha20_xor` read `ks[64..]` with pos=64 (empty
+  buffer) for partial blocks and wrote keystream big-endian. Fixed streaming
+  loop + LE serialization.
+- Root cause B-002: `enc_key[32]` passed to PBKDF2 with outlen 64. Added
+  64-byte `derived_key`.
+- Root cause B-003: `benc_buf_free` only freed when `free_fn` set. Default free.
+- Unified CLI onto canonical ChaCha20; removed duplicate CLI block/context.
+- Replaced private memory-API container with real BENC v5/v6 format; verified
+  CLI<->API interop both directions.
+- Added in-memory codec functions; removed fixed /tmp temp paths.
+- Fixed CMake (benc_crypto.c, Kyber include, tests/CMakeLists.txt, output names).
+- Version bumped 1.10.0 -> 1.11.0 (crypto fix + API container change).
+- Verification: 109 CLI + 37 API tests, ASan/UBSan clean, external C/C++
+  consumers, CMake/Makefile builds.
