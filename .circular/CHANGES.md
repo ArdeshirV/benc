@@ -107,7 +107,7 @@ Complete implementation of libbenc public API enabling external C/C++ consumers 
 - DOC: README.md/README.fa.md API reference corrected
 
 
-## v1.11.0 follow-up hardening (unreleased)
+## v1.11.1
 - B-016: consolidated duplicate crypto; CLI uses benc_crypto.c
 - B-017: API decrypts v4 text containers (backward compatible)
 - B-018: NULL+0 input accepted as empty (valid container)
