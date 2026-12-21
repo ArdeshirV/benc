@@ -1,9 +1,10 @@
 {
   "repository": "ArdeshirV/benc",
-  "version": "1.11.0",
+  "version": "2.0.0",
   "branch": "main",
-  "last_release_tag": "v1.11.0",
-  "tests": { "cli": 109, "api": 40 },
-  "status": "hardening committed and pushed; follow-up release pending",
-  "next_action": "release follow-up fixes B-016..B-020 on all platforms"
+  "last_release_tag": "v2.0.0",
+  "container_format": 7,
+  "kem": "FIPS 203 ML-KEM (mlkem-native v2.1.0)",
+  "tests": { "cli": 136, "api": 75 },
+  "status": "v2.0.0 released (21 zips + SHA256SUMS, checksum verified)"
 }
