@@ -88,16 +88,14 @@ endif
 BUILD_DIR := build/$(TARGET)
 DIST_DIR := dist/$(TARGET)
 
-VENDOR = vendor/kyber
+MLKEM_VENDOR = vendor/mlkem-native
 
-SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
-       $(VENDOR)/kem.c $(VENDOR)/indcpa.c $(VENDOR)/polyvec.c $(VENDOR)/poly.c \
-       $(VENDOR)/ntt.c $(VENDOR)/reduce.c $(VENDOR)/cbd.c $(VENDOR)/verify.c \
-       $(VENDOR)/fips202.c $(VENDOR)/symmetric-shake.c $(VENDOR)/randombytes.c
+SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_tar.c \
+       src/benc_mlkem.c src/benc_mlkem_all.c
 
 OBJS = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
 
-INCLUDES = -Iinclude -Iinclude/benc -Isrc -Ivendor/kyber
+INCLUDES = -Iinclude -Iinclude/benc -Isrc -I$(MLKEM_VENDOR) -I$(MLKEM_VENDOR)/src
 
 LIBRARY := $(DIST_DIR)/libbenc.a
 

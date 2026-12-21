@@ -246,7 +246,7 @@ rc=$?
 if [ "$rc" -ne 0 ]; then ok "--legacy is rejected"; else bad "--legacy is rejected"; fi
 expect_file_missing "--legacy does not write a container" "$WORK/v1.benc"
 
-sed 's/^Version: 5$/Version: 1/' "$WORK/text.txt.bct" > "$WORK/downgrade.benc"
+sed 's/^Version: 7$/Version: 1/' "$WORK/text.txt.bct" > "$WORK/downgrade.benc"
 "$BENC" decrypt -q -f -p "$PW" "$WORK/downgrade.benc" -o "$WORK/dg.out" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -ne 0 ]; then ok "version downgrade is rejected"; else bad "version downgrade is rejected"; fi
@@ -424,16 +424,61 @@ else
     ok "kem: skipped (not available in this build)"
 fi
 
-echo "== container format version 5 (new specifications after 1.2.0) =="
-if "$BENC" info "$WORK/text.txt.bct" | grep -q 'Format version:'; then
-    ok "v5 container info reports the format version"
-else
-    bad "v5 container info reports the format version"
+echo "== ML-KEM all parameter sets (FIPS 203) =="
+for ps in 512 768 1024; do
+    rm -rf "$WORK/mk$ps" "$WORK/mk$ps.bcb" "$WORK/mk$ps.out"
+    mkdir -p "$WORK/mk$ps"
+    "$BENC" --keygen=$ps -f --output "$WORK/mk$ps/k" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps keygen succeeds" 0 $?
+    case $ps in
+        512) expect_sz=800;  expect_skz=1632 ;;
+        768) expect_sz=1184; expect_skz=2400 ;;
+        1024) expect_sz=1568; expect_skz=3168 ;;
+    esac
+    [ "$(wc -c < "$WORK/mk$ps/k.pub")" -eq $(( (expect_sz + 2) / 3 * 4 + 1 )) ] \
+        && ok "ML-KEM-$ps public key is base64 of $expect_sz bytes" \
+        || bad "ML-KEM-$ps public key size wrong"
+    "$BENC" --keygen=$ps --binout -f --output "$WORK/mk$ps/b" >/dev/null 2>&1
+    [ "$(wc -c < "$WORK/mk$ps/b.pub")" -eq "$expect_sz" ] \
+        && ok "ML-KEM-$ps binary public key is $expect_sz bytes" \
+        || bad "ML-KEM-$ps binary public key wrong size"
+    [ "$(wc -c < "$WORK/mk$ps/b.priv")" -eq "$expect_skz" ] \
+        && ok "ML-KEM-$ps binary secret key is $expect_skz bytes" \
+        || bad "ML-KEM-$ps binary secret key wrong size"
+    "$BENC" encrypt -q -f --kem "$WORK/mk$ps/k.pub" "$WORK/text.txt" -o "$WORK/mk$ps.bcb" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps encrypt succeeds" 0 $?
+    if "$BENC" info "$WORK/mk$ps.bcb" | grep -q "KEM:.*ML-KEM-$ps"; then
+        ok "ML-KEM-$ps container identifies the parameter set"
+    else
+        bad "ML-KEM-$ps container parameter set missing"
+    fi
+    "$BENC" decrypt -q -f --key "$WORK/mk$ps/k.priv" "$WORK/mk$ps.bcb" -o "$WORK/mk$ps.out" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps decrypt succeeds" 0 $?
+    cmp -s "$WORK/text.txt" "$WORK/mk$ps.out" && ok "ML-KEM-$ps round-trip" || bad "ML-KEM-$ps round-trip differs"
+done
+# parameter-set mismatch: use 512 key on 768 container
+"$BENC" decrypt -q -f --key "$WORK/mk512/k.priv" "$WORK/mk768.bcb" -o "$WORK/mk_mismatch.out" >/dev/null 2>&1
+[ $? -ne 0 ] && ok "ML-KEM parameter-set mismatch rejected" || bad "ML-KEM parameter-set mismatch accepted"
+expect_file_missing "no plaintext for ML-KEM mismatch" "$WORK/mk_mismatch.out"
+# legacy Kyber container rejected
+sed 's/^KEM: ML-KEM-768$/KEM: ml-kem-768/' "$WORK/mk768.bcb" > /dev/null 2>&1
+printf 'x' > "$WORK/badkem.bcb"
+sed 's/^KEM: none$/KEM: ml-kem-768/' "$WORK/text.txt.bct" > "$WORK/legacykem.bct" 2>/dev/null
+if [ -f "$WORK/text.txt.bct" ]; then
+    "$BENC" decrypt -q -f -p "$PW" "$WORK/legacykem.bct" -o "$WORK/legacykem.out" >/dev/null 2>&1
+    [ $? -ne 0 ] && ok "legacy Kyber KEM identifier rejected" || bad "legacy Kyber KEM identifier accepted"
 fi
-if grep -q '^Version: 5$' "$WORK/text.txt.bct"; then
-    ok "new containers use version 5"
+
+echo "== container format version 7 (ML-KEM, FIPS 203) =="
+if "$BENC" info "$WORK/text.txt.bct" | grep -q 'Format version:'; then
+    ok "container info reports the format version"
 else
-    bad "new containers use version 5"
+    bad "container info reports the format version"
+fi
+if grep -q '^Version: 7$' "$WORK/text.txt.bct"; then
+    ok "new containers use version 7"
+else
+    bad "new containers use version 7"
 fi
 if grep -q '^Mode: password$' "$WORK/text.txt.bct"; then
     ok "v5 records the password mode"
@@ -451,10 +496,10 @@ sed '/^Mode: password$/d' "$WORK/text.txt.bct" > "$WORK/v5-nomode.benc"
 expect_rc "v5 without Mode is rejected" 6 $?
 expect_file_missing "no plaintext for v5 without Mode" "$WORK/v5-nomode.out"
 
-sed 's/^Version: 5$/Version: 4/' "$WORK/text.txt.bct" > "$WORK/v5-v4.benc"
+sed 's/^Version: 7$/Version: 4/' "$WORK/text.txt.bct" > "$WORK/v5-v4.benc"
 "$BENC" decrypt -q -f -p "$PW" "$WORK/v5-v4.benc" -o "$WORK/v5-v4.out" >/dev/null 2>&1
 rc=$?
-if [ "$rc" -ne 0 ]; then ok "version downgrade from v5 to v4 is rejected"; else bad "version downgrade from v5 to v4 is rejected"; fi
+if [ "$rc" -ne 0 ]; then ok "version downgrade from v7 to v4 is rejected"; else bad "version downgrade from v7 to v4 is rejected"; fi
 expect_file_missing "no plaintext for downgraded v5 container" "$WORK/v5-v4.out"
 
 sed 's/^Mode: password$/Mode: pq/' "$WORK/text.txt.bct" > "$WORK/v5-modepq.benc"

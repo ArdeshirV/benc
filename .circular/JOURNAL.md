@@ -154,3 +154,19 @@
   overflow checks (bc_grow).
 - Clarified B-020 KEM identity (Kyber-768, not FIPS 203 ML-KEM).
 - Tests: CLI 109/109, API 40/40, ASan/UBSan clean.
+
+
+## 2026-12-21 — BENC 2.0.0 (FIPS 203 ML-KEM migration)
+
+- Vendored mlkem-native v2.1.0 (Apache-2.0/ISC/MIT) into libbenc/vendor/mlkem-native.
+- Added benc_mlkem_config.h, benc_mlkem_callbacks.h, benc_mlkem_all.c (monobuild
+  for ML-KEM-512/768/1024), benc_mlkem.h + benc_mlkem.c adapter.
+- Removed libbenc/vendor/kyber, benc_kem.h/c (legacy round-3).
+- Migrated benc.c CLI (header encode/parse, encrypt, decrypt, keygen, info,
+  help) to ML-KEM + container format v7.
+- Extended benc_api.c: v7 container, mlkem_param_set, PQ/hybrid encrypt/decrypt,
+  HKDF hybrid derivation identical to CLI.
+- Updated tests: tests/mlkem_test_vectors.h (official vectors) + FIPS 203 KAT
+  tests and PQ/hybrid API tests; CLI tests updated for v7 and all ML-KEM sets.
+- Version bumped to 2.0.0; README/README.fa/RELEASE_NOTES updated; docs/MIGRATION.md.
+- Verification: KATs pass; CLI 136/136; API 75/75; ASan/UBSan clean; interop OK.

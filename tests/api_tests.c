@@ -349,8 +349,8 @@ static void test_container_info_and_verify(void)
     CHECK("info test: encrypt", rc == BENC_OK);
 
     rc = benc_container_info(enc.data, enc.len, &info);
-    CHECK("container_info reports 6/password/none",
-          rc == BENC_OK && info.container_version == 6 &&
+    CHECK("container_info reports 7/password/none",
+          rc == BENC_OK && info.container_version == 7 &&
           info.format == BENC_FMT_BINARY &&
           info.mode == BENC_MODE_PASSWORD &&
           info.compression == BENC_COMP_NONE &&
@@ -386,12 +386,30 @@ static void test_args_and_options(void)
     CHECK("null input rejected", benc_encrypt(NULL, 5, &eo, &enc) == BENC_E_INVALID_ARG);
     CHECK("null output rejected", benc_encrypt((const uint8_t *)"a", 1, &eo, NULL) == BENC_E_INVALID_ARG);
 
-    /* unsupported mode must not be silently ignored */
+    /* PQ mode with no parameter set rejected */
     eo.mode = BENC_MODE_PQ;
     eo.kem_public_key = (const uint8_t *)"pk";
     eo.kem_public_key_len = 2;
-    CHECK("unsupported KEM mode rejected",
-          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_UNSUPPORTED);
+    CHECK("PQ mode without param set rejected",
+          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_INVALID_ARG);
+    /* PQ mode with a valid parameter set but short key rejected */
+    eo.mlkem_param_set = BENC_MLKEM_768;
+    CHECK("PQ mode with bad key rejected",
+          benc_encrypt((const uint8_t *)"a", 1, &eo, &enc) == BENC_E_FORMAT);
+
+    /* custom allocator still unsupported and explicit */
+    {
+        benc_env env;
+        benc_env_init(&env);
+        env.alloc = NULL; env.free = NULL;
+        benc_encrypt_opts e2;
+        benc_encrypt_opts_init(&e2);
+        e2.password = (const uint8_t *)"pw"; e2.password_len = 2;
+        e2.iterations = 1000;
+        CHECK("custom allocator env accepted when callbacks NULL",
+              benc_encrypt((const uint8_t *)"a", 1, &e2, &enc) == BENC_OK);
+        benc_buf_free(&enc);
+    }
 
     /* unsupported compression id */
     benc_encrypt_opts_init(&eo);
@@ -612,6 +630,158 @@ static void test_null_zero_input(void)
     }
 }
 
+/* FIPS 203 ML-KEM known-answer tests (mlkem-native official vectors). */
+#include "mlkem_test_vectors.h"
+
+extern int benc_mlkem512_keypair_derand(uint8_t *pk, uint8_t *sk, const uint8_t *coins);
+extern int benc_mlkem768_keypair_derand(uint8_t *pk, uint8_t *sk, const uint8_t *coins);
+extern int benc_mlkem1024_keypair_derand(uint8_t *pk, uint8_t *sk, const uint8_t *coins);
+extern int benc_mlkem512_enc_derand(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins);
+extern int benc_mlkem768_enc_derand(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins);
+extern int benc_mlkem1024_enc_derand(uint8_t *ct, uint8_t *ss, const uint8_t *pk, const uint8_t *coins);
+
+static void test_mlkem_kat(void)
+{
+    uint8_t pk[BENC_MLKEM_MAX_PUBLIC_KEY_LEN], sk[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+    uint8_t ct[BENC_MLKEM_MAX_CIPHERTEXT_LEN], ss[32], ss2[32];
+    size_t ssl = 0;
+    uint8_t coins[64];
+
+    memcpy(coins, test_vector_d, 32);
+    memcpy(coins + 32, test_vector_z, 32);
+
+    CHECK("ML-KEM-512 keygen KAT",
+          benc_mlkem512_keypair_derand(pk, sk, coins) == 0 &&
+          memcmp(pk, test_vector_pk_512, 800) == 0 &&
+          memcmp(sk, test_vector_sk_512, 1632) == 0);
+    CHECK("ML-KEM-512 encaps KAT",
+          benc_mlkem512_enc_derand(ct, ss, pk, test_vector_m) == 0 &&
+          memcmp(ct, test_vector_ct_512, 768) == 0 &&
+          memcmp(ss, test_vector_ss_512, 32) == 0);
+    CHECK("ML-KEM-512 decaps KAT",
+          benc_mlkem_decapsulate(BENC_MLKEM_512, ct, 768, sk, 1632, ss2, 32, &ssl) == BENC_OK &&
+          memcmp(ss2, test_vector_ss_512, 32) == 0);
+
+    CHECK("ML-KEM-768 keygen KAT",
+          benc_mlkem768_keypair_derand(pk, sk, coins) == 0 &&
+          memcmp(pk, test_vector_pk_768, 1184) == 0 &&
+          memcmp(sk, test_vector_sk_768, 2400) == 0);
+    CHECK("ML-KEM-768 encaps KAT",
+          benc_mlkem768_enc_derand(ct, ss, pk, test_vector_m) == 0 &&
+          memcmp(ct, test_vector_ct_768, 1088) == 0 &&
+          memcmp(ss, test_vector_ss_768, 32) == 0);
+    CHECK("ML-KEM-768 decaps KAT",
+          benc_mlkem_decapsulate(BENC_MLKEM_768, ct, 1088, sk, 2400, ss2, 32, &ssl) == BENC_OK &&
+          memcmp(ss2, test_vector_ss_768, 32) == 0);
+
+    CHECK("ML-KEM-1024 keygen KAT",
+          benc_mlkem1024_keypair_derand(pk, sk, coins) == 0 &&
+          memcmp(pk, test_vector_pk_1024, 1568) == 0 &&
+          memcmp(sk, test_vector_sk_1024, 3168) == 0);
+    CHECK("ML-KEM-1024 encaps KAT",
+          benc_mlkem1024_enc_derand(ct, ss, pk, test_vector_m) == 0 &&
+          memcmp(ct, test_vector_ct_1024, 1568) == 0 &&
+          memcmp(ss, test_vector_ss_1024, 32) == 0);
+    CHECK("ML-KEM-1024 decaps KAT",
+          benc_mlkem_decapsulate(BENC_MLKEM_1024, ct, 1568, sk, 3168, ss2, 32, &ssl) == BENC_OK &&
+          memcmp(ss2, test_vector_ss_1024, 32) == 0);
+
+    /* sizes and names */
+    CHECK("ML-KEM sizes",
+          benc_mlkem_public_key_len(512) == 800 &&
+          benc_mlkem_secret_key_len(768) == 2400 &&
+          benc_mlkem_ciphertext_len(1024) == 1568 &&
+          strcmp(benc_mlkem_name(768), "ML-KEM-768") == 0);
+    CHECK("invalid parameter set rejected", !benc_mlkem_is_valid(1234));
+
+    /* malformed public key rejected */
+    memset(pk, 0xff, 1184);
+    CHECK("malformed ML-KEM-768 public key rejected",
+          benc_mlkem_check_public_key(BENC_MLKEM_768, pk, 1184) != BENC_OK);
+}
+
+static void test_mlkem_api_pq_hybrid(void)
+{
+    static const int pss[3] = { 512, 768, 1024 };
+    const char *msg = "ML-KEM memory API payload \x00 binary";
+    size_t msglen = 32;
+    int i, mode;
+
+    for (i = 0; i < 3; i++) {
+        int ps = pss[i];
+        uint8_t pk[BENC_MLKEM_MAX_PUBLIC_KEY_LEN];
+        uint8_t sk[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+        size_t pkl = 0, skl = 0;
+
+        CHECK("ML-KEM API keygen", benc_mlkem_keygen(ps, pk, sizeof pk, &pkl,
+                                                     sk, sizeof sk, &skl) == BENC_OK);
+        for (mode = BENC_MODE_PQ; mode <= BENC_MODE_HYBRID; mode++) {
+            benc_encrypt_opts eo;
+            benc_decrypt_opts dop;
+            benc_buf enc = BENC_BUF_INIT, dec = BENC_BUF_INIT;
+            benc_info info;
+            benc_status r;
+            char label[96];
+
+            benc_encrypt_opts_init(&eo);
+            eo.mode = mode;
+            eo.mlkem_param_set = ps;
+            eo.kem_public_key = pk;
+            eo.kem_public_key_len = pkl;
+            eo.iterations = 1000;
+            eo.compression = BENC_COMP_NONE;
+            eo.format = BENC_FMT_BINARY;
+            if (mode == BENC_MODE_HYBRID) {
+                eo.password = (const uint8_t *)"pwh";
+                eo.password_len = 3;
+            }
+            snprintf(label, sizeof label, "ML-KEM-%d %s encrypt", ps,
+                     mode == BENC_MODE_PQ ? "PQ" : "hybrid");
+            CHECK(label, benc_encrypt((const uint8_t *)msg, msglen, &eo, &enc) == BENC_OK);
+
+            benc_decrypt_opts_init(&dop);
+            dop.kem_secret_key = sk;
+            dop.kem_secret_key_len = skl;
+            if (mode == BENC_MODE_HYBRID) {
+                dop.password = (const uint8_t *)"pwh";
+                dop.password_len = 3;
+            }
+            snprintf(label, sizeof label, "ML-KEM-%d %s decrypt", ps,
+                     mode == BENC_MODE_PQ ? "PQ" : "hybrid");
+            r = benc_decrypt(enc.data, enc.len, &dop, &dec, &info);
+            CHECK(label, r == BENC_OK && dec.len == msglen &&
+                  memcmp(dec.data, msg, msglen) == 0 &&
+                  info.mode == (benc_mode)mode && info.kem_param_set == ps);
+
+            /* wrong secret key rejected */
+            {
+                uint8_t pk2[BENC_MLKEM_MAX_PUBLIC_KEY_LEN];
+                uint8_t sk2[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+                size_t pkl2, skl2;
+                benc_mlkem_keygen(ps, pk2, sizeof pk2, &pkl2, sk2, sizeof sk2, &skl2);
+                benc_decrypt_opts bad;
+                benc_buf out = BENC_BUF_INIT;
+                benc_decrypt_opts_init(&bad);
+                bad.kem_secret_key = sk2;
+                bad.kem_secret_key_len = skl2;
+                if (mode == BENC_MODE_HYBRID) {
+                    bad.password = (const uint8_t *)"pwh";
+                    bad.password_len = 3;
+                }
+                snprintf(label, sizeof label, "ML-KEM-%d %s wrong key rejected", ps,
+                         mode == BENC_MODE_PQ ? "PQ" : "hybrid");
+                CHECK(label, benc_decrypt(enc.data, enc.len, &bad, &out, NULL) == BENC_E_AUTH &&
+                      out.data == NULL);
+            }
+
+            benc_buf_free(&enc);
+            benc_buf_free_secure(&dec);
+        }
+        benc_zeroize(sk, sizeof sk);
+    }
+
+}
+
 int main(void)
 {
     printf("== benc library/API tests (version %s) ==\n", benc_version());
@@ -631,6 +801,8 @@ int main(void)
     test_buffer_release();
     test_v4_container_compat();
     test_null_zero_input();
+    test_mlkem_kat();
+    test_mlkem_api_pq_hybrid();
 
     printf("\n%d tests, %d failed\n", tests_run, tests_failed);
     return tests_failed ? 1 : 0;

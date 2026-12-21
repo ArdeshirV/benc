@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "benc_export.h"
+#include "benc_mlkem.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,10 +42,11 @@ typedef int32_t benc_mode;
 #define BENC_MODE_PQ 1
 #define BENC_MODE_HYBRID 2
 
-#define BENC_KEM_PUBLIC_KEY_LEN 1184
-#define BENC_KEM_SECRET_KEY_LEN 2400
-#define BENC_KEM_CIPHERTEXT_LEN 1088
-#define BENC_KEM_SHARED_SECRET_LEN 32
+/* Maximum sizes across the three FIPS 203 ML-KEM parameter sets. */
+#define BENC_MLKEM_MAX_PUBLIC_KEY_LEN   BENC_MLKEM_1024_PUBLIC_KEY_LEN
+#define BENC_MLKEM_MAX_SECRET_KEY_LEN   BENC_MLKEM_1024_SECRET_KEY_LEN
+#define BENC_MLKEM_MAX_CIPHERTEXT_LEN   BENC_MLKEM_1024_CIPHERTEXT_LEN
+#define BENC_MLKEM_MAX_SHARED_SECRET_LEN BENC_MLKEM_SHARED_SECRET_LEN
 #define BENC_UNLIMITED ((uint64_t)-1)
 
 typedef struct benc_buf {
@@ -87,6 +89,7 @@ typedef struct benc_encrypt_opts {
     uint32_t iterations;
     benc_comp compression; int32_t level; int32_t threads;
     benc_format format; benc_mode mode;
+    benc_mlkem_param_set mlkem_param_set; /* for PQ / hybrid modes */
     const uint8_t *kem_public_key; size_t kem_public_key_len;
     const char *name; size_t name_len;
     benc_progress_fn progress; void *progress_user;
@@ -106,7 +109,8 @@ typedef struct benc_info {
     int32_t container_version;
     benc_format format; benc_mode mode; benc_comp compression; int32_t level;
     uint32_t iterations; int input; uint64_t payload_size;
-    int has_name; char name[256]; size_t name_len; int kem_alg;
+    int has_name; char name[256]; size_t name_len;
+    benc_mlkem_param_set kem_param_set; /* 0 when KEM is unused */
 } benc_info;
 
 BENC_API void benc_encrypt_opts_init(benc_encrypt_opts *o);
@@ -127,15 +131,14 @@ BENC_API benc_status benc_decompress(void*, int, const uint8_t*, size_t, benc_bu
 BENC_API benc_status benc_container_info(const uint8_t*, size_t, benc_info*);
 BENC_API benc_status benc_container_verify(const uint8_t*, size_t, const benc_decrypt_opts*);
 BENC_API benc_status benc_selftest(char*, size_t, size_t*);
+/* 8-byte hex fingerprint of an ML-KEM public key (17 chars incl. NUL). */
+BENC_API benc_status benc_mlkem_fingerprint(const uint8_t *pk, size_t pk_len, char out_hex[17]);
 BENC_API void benc_zeroize(void*, size_t);
 BENC_API const char *benc_version(void);
 BENC_API uint32_t benc_abi_version(void);
 BENC_API const char *benc_strerror(benc_status);
 BENC_API int benc_status_to_exit_code(benc_status, int);
 BENC_API const char *benc_license(void);
-BENC_API benc_status benc_kem_keygen(void*, uint8_t[1184], uint8_t[2400]);
-BENC_API benc_status benc_kem_fingerprint(const uint8_t[1184], char[17]);
-
 #ifdef __cplusplus
 }
 #endif

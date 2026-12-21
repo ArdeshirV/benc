@@ -89,3 +89,22 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
   No signature/sender-auth claims.
 - Verification: CLI 109/109, API 40/40 (CTest), ASan+UBSan clean (API + full
   CLI suite, leak detection on), Makefile + CMake builds clean.
+
+
+## 2026-12-21 — BENC 2.0.0 FIPS 203 ML-KEM migration
+
+- **B-020 (Kyber/ML-KEM identification) RESOLVED BY MIGRATION**: legacy Kyber
+  round-3 implementation (`libbenc/vendor/kyber`, `benc_kem.{c,h}`) removed and
+  replaced by vendored `mlkem-native` v2.1.0 implementing FIPS 203 ML-KEM-512,
+  ML-KEM-768, ML-KEM-1024.
+- **B-017 (legacy v4 API decryption) SUPERSEDED**: v4/v5/v6 containers are no
+  longer produced or accepted; container format is now v7 only. Test updated to
+  reject legacy v4.
+- **New public API** `benc_mlkem.h`; `benc_encrypt_opts.mlkem_param_set`;
+  PQ/hybrid modes implemented in the memory API (previously BENC_E_UNSUPPORTED).
+- **Container format v7**: canonical header KEM field now `ML-KEM-512|768|1024`;
+  CLI and API both emit/accept v7; v5/v6 rejected with BENC_E_UNSUPPORTED.
+- **Verification**: FIPS 203 KATs (mlkem-native official vectors) pass for all
+  three parameter sets; CLI 136/136, API 75/75, ASan/UBSan clean, CLI<->API
+  PQ/hybrid interop verified both directions.
+- **Version**: 2.0.0 (breaking).

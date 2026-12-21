@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(benc VERSION 1.11.1 LANGUAGES C)
+project(benc VERSION 2.0.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -15,9 +15,9 @@ option(BUILD_TESTS "Build tests" OFF)
 
 include(GNUInstallDirs)
 
-set(LIBBENC_VERSION_MAJOR 1)
-set(LIBBENC_VERSION_MINOR 11)
-set(LIBBENC_VERSION_PATCH 1)
+set(LIBBENC_VERSION_MAJOR 2)
+set(LIBBENC_VERSION_MINOR 0)
+set(LIBBENC_VERSION_PATCH 0)
 
 add_library(benc_static STATIC
     libbenc/src/benc.c
@@ -25,18 +25,8 @@ add_library(benc_static STATIC
     libbenc/src/benc_crypto.c
     libbenc/src/benc_codecs.c
     libbenc/src/benc_tar.c
-    libbenc/src/benc_kem.c
-    libbenc/vendor/kyber/kem.c
-    libbenc/vendor/kyber/indcpa.c
-    libbenc/vendor/kyber/polyvec.c
-    libbenc/vendor/kyber/poly.c
-    libbenc/vendor/kyber/ntt.c
-    libbenc/vendor/kyber/reduce.c
-    libbenc/vendor/kyber/cbd.c
-    libbenc/vendor/kyber/verify.c
-    libbenc/vendor/kyber/fips202.c
-    libbenc/vendor/kyber/symmetric-shake.c
-    libbenc/vendor/kyber/randombytes.c
+    libbenc/src/benc_mlkem.c
+    libbenc/src/benc_mlkem_all.c
 )
 
 target_include_directories(benc_static PUBLIC
@@ -46,7 +36,8 @@ target_include_directories(benc_static PUBLIC
 )
 target_include_directories(benc_static PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/kyber
+    ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/mlkem-native
+    ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/mlkem-native/src
 )
 
 target_compile_definitions(benc_static PRIVATE
@@ -61,18 +52,8 @@ if(BUILD_SHARED_LIBS)
         libbenc/src/benc_crypto.c
         libbenc/src/benc_codecs.c
         libbenc/src/benc_tar.c
-        libbenc/src/benc_kem.c
-        libbenc/vendor/kyber/kem.c
-        libbenc/vendor/kyber/indcpa.c
-        libbenc/vendor/kyber/polyvec.c
-        libbenc/vendor/kyber/poly.c
-        libbenc/vendor/kyber/ntt.c
-        libbenc/vendor/kyber/reduce.c
-        libbenc/vendor/kyber/cbd.c
-        libbenc/vendor/kyber/verify.c
-        libbenc/vendor/kyber/fips202.c
-        libbenc/vendor/kyber/symmetric-shake.c
-        libbenc/vendor/kyber/randombytes.c
+        libbenc/src/benc_mlkem.c
+        libbenc/src/benc_mlkem_all.c
     )
     target_include_directories(benc_shared PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include>
@@ -81,7 +62,8 @@ if(BUILD_SHARED_LIBS)
     )
     target_include_directories(benc_shared PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/kyber
+        ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/mlkem-native
+        ${CMAKE_CURRENT_SOURCE_DIR}/libbenc/vendor/mlkem-native/src
     )
     target_compile_definitions(benc_shared PRIVATE
         _POSIX_C_SOURCE=200809L
@@ -91,7 +73,7 @@ if(BUILD_SHARED_LIBS)
         OUTPUT_NAME benc
         VERSION ${PROJECT_VERSION}
         SOVERSION ${LIBBENC_VERSION_MAJOR}
-        PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_codecs.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_kem.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_tar.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_export.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_platform.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_version.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_crypto.h"
+        PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_codecs.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_tar.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_export.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_platform.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_version.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_crypto.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_mlkem.h"
     )
     add_library(benc ALIAS benc_shared)
 else()

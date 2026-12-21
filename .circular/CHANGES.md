@@ -113,3 +113,12 @@ Complete implementation of libbenc public API enabling external C/C++ consumers 
 - B-018: NULL+0 input accepted as empty (valid container)
 - B-019: bounded LZMA2/Zstd decompression (1 GiB cap, overflow checks)
 - B-020: clarified Kyber-768 vs ML-KEM naming in header/docs
+
+
+## v2.0.0 (breaking)
+- Implement FIPS 203 ML-KEM (mlkem-native v2.1.0): ML-KEM-512/768/1024
+- Replace benc_kem API with benc_mlkem API; remove legacy Kyber round-3
+- Container format v7 with unambiguous ML-KEM identifiers; v5/v6 rejected
+- PQ/hybrid modes supported in the memory API (was CLI-only)
+- Add benc_mlkem_fingerprint, input validation, implicit rejection
+- Update CLI: --keygen[=512|768|1024], info shows KEM/mode/fp

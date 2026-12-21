@@ -23,7 +23,7 @@
 
 ## 🔐 خلاصه فنی
 
-> **benc** یک ابزار خط فرمان C99 بدون وابستگی است که هر فایل یا پوشه‌ای را با یک رمز عبور در یک ظرف (container) قابل حمل رمزگذاری می‌کند (به‌طور پیش‌فرض باینری `.bcb`، در صورت درخواست ASCII `.bct`)، با استفاده از **PBKDF2-HMAC-SHA256 → ChaCha20 → HMAC-SHA256** (رمزگذاری-سپس-MAC) با فشرده‌سازی LZMA2/Zstd، و از **Kyber-768** پس‌کوانتومی با مشتق کلید ترکیبی رمز عبور+KEM از طریق HKDF-SHA256 (فرمت ظرف نسخه 5) پشتیبانی می‌کند. روی **Windows, Linux, macOS و FreeBSD** بدون هیچ وابستگی زمان اجرا ساخته و اجرا می‌شود — پیاده‌سازی مرجع pq-crystals Kyber-768 داخل پروژه vendored شده است.
+> **benc** یک ابزار خط فرمان C99 بدون وابستگی است که هر فایل یا پوشه‌ای را با یک رمز عبور در یک ظرف (container) قابل حمل رمزگذاری می‌کند (به‌طور پیش‌فرض باینری `.bcb`، در صورت درخواست ASCII `.bct`)، با استفاده از **PBKDF2-HMAC-SHA256 → ChaCha20 → HMAC-SHA256** (رمزگذاری-سپس-MAC) با فشرده‌سازی LZMA2/Zstd، و از **ML-KEM (FIPS 203)** پس‌کوانتومی با مشتق کلید ترکیبی رمز عبور+KEM از طریق HKDF-SHA256 (فرمت ظرف نسخه 7) پشتیبانی می‌کند. روی **Windows, Linux, macOS و FreeBSD** بدون هیچ وابستگی زمان اجرا ساخته و اجرا می‌شود — پیاده‌سازی مرجع pq-crystals ML-KEM (FIPS 203) داخل پروژه vendored شده است.
 
 > 📦 **libbenc یک کتابخانه کاملاً مستقل است.** هر کاری که benc انجام می‌دهد — رمزگذاری، رمزگشایی، فشرده‌سازی، فرمت ظرف، tar و KEM پس‌کوانتومی — در **libbenc**، یک کتابخانه C99 مستقل بدون وابستگی خارجی، قرار دارد. اجرایی `benc` فقط یک لایه CLI نازک روی آن است. شما می‌توانید libbenc را در برنامه‌های C یا C++ خود لینک کنید و از هر قابلیت روی بافرهای RAM و رشته‌ها استفاده کنید، بدون نیاز به CLI. ببینید [🧩 استفاده از libbenc در کد C++ خود](#using-libbenc) و [📚 مرجع API libbenc](#libbenc-api).
 
@@ -37,7 +37,7 @@
 - [🔑 رمزهای عبور و stdin](#passwords-stdin)
 - [🗜️ فشرده‌سازی و پوشه‌ها](#compression-directories)
 - [📜 فرمت ظرف](#container-format)
-- [🌌 ظرف پس‌کوانتومی (نسخه 5)](#post-quantum-container-v5)
+- [🌌 ظرف پس‌کوانتومی (نسخه 7)](#post-quantum-container-v5)
 - [🛡️ نکات امنیتی](#security-notes)
 - [🚦 کدهای خروج](#exit-codes)
 - [🏗️ ساخت](#build)
@@ -117,10 +117,10 @@ benc -t notes.pdf                         # اجبار به ظرف متنی ASCI
 benc -n notes.pdf.bcb                    # بازیابی نام فایل ذخیره‌شده هنگام رمزگشایی
 ```
 
-**پس‌کوانتومی (فرمت ظرف نسخه 5، نسخه ابزار 1.9.3):**
+**پس‌کوانتومی (فرمت ظرف نسخه 7، نسخه ابزار 1.9.3):**
 
 ```console
-$ benc --keygen --output kem                     # تولید جفت کلید Kyber-768 (kem.pub / kem.priv)
+$ benc --keygen --output kem                     # تولید جفت کلید ML-KEM (FIPS 203) (kem.pub / kem.priv)
 $ benc --kem kem.pub notes.pdf                 # رمزگذاری برای گیرنده پس‌کوانتومی
 $ benc --key kem.priv notes.pdf.bcb          # رمزگشایی با کلید خصوصی گیرنده
 
@@ -180,10 +180,10 @@ benc --version
 | `-q, --quiet` | بدون پیشرفت و بدون پیام نتیجه |
 | `-h, --help` | نمایش متن راهنما |
 | `-v, --version` | نمایش نسخه |
-| `-k, --kem FILE` | فایل کلید عمومی پس‌کوانتومی (رمزگذاری، Kyber-768) |
+| `-k, --kem FILE` | فایل کلید عمومی پس‌کوانتومی (رمزگذاری، ML-KEM (FIPS 203)) |
 | `--key FILE` | فایل کلید خصوصی پس‌کوانتومی (رمزگشایی) |
 | `--hybrid` | مشتق کلید فایل از طریق HKDF از مستر رمز عبور + secret مشترک KEM |
-| `--keygen` | تولید جفت کلید Kyber-768 (پایهٔ خروجی از `--output`، پیش‌فرض `kem`) |
+| `--keygen` | تولید جفت کلید ML-KEM (FIPS 203) (پایهٔ خروجی از `--output`، پیش‌فرض `kem`) |
 
 ---
 
@@ -282,7 +282,7 @@ Size: <bytes or ->
   ظرف دیگر تعلق دارند (PBKDF2-HMAC-SHA256+SHAKE256، ChaCha20-Cascade-512،
   KMAC256) و توسط `parse_header` با خطای *unsupported key derivation function*
   رد می‌شوند.
-- 📦 **نسخه 5** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **1.9.3** نوشته می‌شود:
+- 📦 **نسخه 7** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **1.9.3** نوشته می‌شود:
   فیلدهای پس‌کوانتومی `Mode`، `KEM`، `KEM-Public-Key` و `KEM-Ciphertext` را
   به ترتیب فیلدهای نسخه 4 اضافه می‌کند. ظرف‌های قدیمی‌تر نسخه 1 و 4 هنوز
   قابل خواندن‌اند.
@@ -319,7 +319,7 @@ key = HKDF-Expand(prk, info = "benc v1.3 hybrid key v1", length = 64)
 ---
 
 <a id="post-quantum-container-v5"></a>
-## 🌌 ظرف پس‌کوانتومی (نسخه 5)
+## 🌌 ظرف پس‌کوانتومی (نسخه 7)
 
 نسخه **5** — نوشته‌شده توسط نسخهٔ ابزار **1.9.3** — هدر نسخه 4 را با سه فیلد
 پس‌کوانتومی گسترش می‌دهد:
@@ -341,12 +341,16 @@ KEM-Ciphertext: <base64>   # ciphertext کپسوله‌شدهٔ KEM، base64 enc
 authenticated دیگر تحت HMAC tag قرار می‌گیرند. گزینه‌های خط فرمان متناظر
 `--kem`، `--key`، `--hybrid` و `--keygen` هستند.
 
-> ℹ️ Kyber-768 پیاده‌سازی مرجع رسمی pq-crystals است، vendored شده در
-> `vendor/kyber/` (public domain / Apache-2.0) و توسط `benc_kem.c` wrap شده —
-> هیچ کتابخانهٔ خارجی لازم نیست و گزینه‌های پس‌کوانتومی همیشه در دسترس‌اند.
-> این encoding round-3 Kyber است که ML-KEM-768 بر پایهٔ آن ساخته شده، نه KDF
-> نهایی FIPS 203، بنابراین کلیدها با پیاده‌سازی‌های دیگر ML-KEM قابل تبادل
-> نیستند. مسیر مبتنی بر رمز عبور همچنان مسیر توصیه‌شده و کاملاً تأییدشده است.
+> ℹ️ **FIPS 203 ML-KEM** با پیاده‌سازی `mlkem-native` نسخهٔ v2.1.0
+> (`vendor/mlkem-native/`، مجوز Apache-2.0 OR ISC OR MIT) و توسط `benc_mlkem.c`
+> ارائه می‌شود. هر سه مجموعه‌پارامتر استاندارد پشتیبانی می‌شوند:
+> **ML-KEM-512**، **ML-KEM-768**، **ML-KEM-1024**. هیچ کتابخانهٔ خارجی لازم نیست.
+>
+> ⚠️ ظرف‌های قدیمی Kyber round-3 (نسخهٔ ظرف v5/v6 و شناسهٔ `ml-kem-768`)
+> **پشتیبانی نمی‌شوند** و به‌صراحت رد می‌شوند. BENC 2.0.0 از ML-KEM مطابق
+> FIPS 203 با فرمت ظرف **v7** استفاده می‌کند.
+>
+> KEM یک امضای دیجیتال نیست و هویت فرستنده را تأیید نمی‌کند.
 
 ---
 
@@ -541,9 +545,9 @@ API حافظه همان فرمت ظرف BENC نسخهٔ ۵/۶ را تولید و
 
 | ثابت | مقدار | توضیح |
 | :--- | :--- | :--- |
-| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | اندازهٔ کلید عمومی Kyber-768 |
-| `BENC_KEM_SECRET_KEY_LEN` | 2400 | اندازهٔ کلید خصوصی Kyber-768 |
-| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | اندازهٔ ciphertext Kyber-768 |
+| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | اندازهٔ کلید عمومی ML-KEM (FIPS 203) |
+| `BENC_KEM_SECRET_KEY_LEN` | 2400 | اندازهٔ کلید خصوصی ML-KEM (FIPS 203) |
+| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | اندازهٔ ciphertext ML-KEM (FIPS 203) |
 | `BENC_KEM_SHARED_SECRET_LEN` | 32 | اندازهٔ secret مشترک |
 | `BENC_UNLIMITED` | `UINT64_MAX` | بدون محدودیت |
 
@@ -804,7 +808,7 @@ uncompressed ذخیره می‌شوند و فقط فایل‌های کوچک د�
 ```text
 benc.c               CLI، فرمت ظرف و هستهٔ رمزگذاری
 benc_platform.h      لایهٔ abstraction پلتفرم (OS، tty، file، path، entropy)
-benc_kem.c           adapter Kyber-768 روی پیاده‌سازی مرجع vendored
+benc_kem.c           adapter ML-KEM (FIPS 203) روی پیاده‌سازی مرجع vendored
 benc_kem.h           رابط عمومی KEM
 benc_codecs.c        codecهای native LZMA2 و Zstd
 benc_codecs.h        رابط codec

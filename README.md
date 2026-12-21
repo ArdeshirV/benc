@@ -23,7 +23,7 @@
 
 ## 🔐 Technical Summary
 
-> **benc** is a dependency-free C99 CLI that encrypts any file or directory with one password into a single portable container (binary `.bcb` by default, ASCII `.bct` on request), using **PBKDF2-HMAC-SHA256 → ChaCha20 → HMAC-SHA256** (encrypt-then-MAC) with LZMA2/Zstd compression, and supports **post-quantum Kyber-768** encapsulation with hybrid password+KEM key derivation via HKDF-SHA256 (container format v5). It builds and runs on **Windows, Linux, macOS, and FreeBSD** with **no runtime dependencies at all** — the pq-crystals Kyber-768 reference implementation is vendored in-tree.
+> **benc** is a dependency-free C99 CLI that encrypts any file or directory with one password into a single portable container (binary `.bcb` by default, ASCII `.bct` on request), using **PBKDF2-HMAC-SHA256 → ChaCha20 → HMAC-SHA256** (encrypt-then-MAC) with LZMA2/Zstd compression, and supports **FIPS 203 ML-KEM (ML-KEM-512/768/1024)** encapsulation with hybrid password+KEM key derivation via HKDF-SHA256 (container format v7). It builds and runs on **Windows, Linux, macOS, and FreeBSD** with **no runtime dependencies at all** — the mlkem-native FIPS 203 implementation is vendored in-tree.
 
 > 📦 **libbenc is a fully independent library.** Everything benc does — encryption,
 > decryption, compression, container format, tar, and post-quantum KEM — lives in
@@ -122,10 +122,10 @@ benc -t notes.pdf                         # force ASCII text container
 benc -n notes.pdf.bcb                    # restore the stored file name on decrypt
 ```
 
-**Post-quantum (container format version 5, tool version 1.11.1):**
+**Post-quantum (container format version 5, tool version 2.0.0):**
 
 ```console
-$ benc --keygen --output kem                     # generate a Kyber-768 key pair (kem.pub / kem.priv)
+$ benc --keygen --output kem                     # generate an ML-KEM-768 key pair (kem.pub / kem.priv)
 $ benc --kem kem.pub notes.pdf                 # encrypt to a post-quantum recipient
 $ benc --key kem.priv notes.pdf.bcb          # decrypt with the recipient private key
 
@@ -186,10 +186,10 @@ or decrypts accordingly.
 | `-q, --quiet` | suppress progress and result messages |
 | `-h, --help` | show the help text |
 | `-v, --version` | show the version |
-| `-k, --kem FILE` | post-quantum public key file (encrypt, Kyber-768) |
+| `-k, --kem FILE` | post-quantum ML-KEM public key file (encrypt) |
 | `--key FILE` | post-quantum private key file (decrypt) |
 | `--hybrid` | derive the file key via HKDF from password master + KEM shared secret |
-| `--keygen` | generate a Kyber-768 key pair (output base from `--output`, default `kem`) |
+| `--keygen` | generate an ML-KEM key pair; `--keygen=512|768|1024` selects the parameter set (default ML-KEM-768) |
 
 ---
 
@@ -286,7 +286,7 @@ Size: <bytes or ->
   KMAC256) and are rejected by `parse_header` with an *unsupported key
   derivation function* error.
 - 📦 **Version 5** is the current container format written by tool version
-  **1.11.1**: it extends the version 4 field order with the post-quantum fields
+  **2.0.0**: it extends the version 4 field order with the post-quantum fields
   `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext`. Older version 1 and 4
   containers are still readable.
 - 📦 The body is the payload, encrypted, followed by a 32-byte tag, base64
@@ -325,7 +325,7 @@ codec, level or input kind invalidates the tag just like changing the salt.
 <a id="post-quantum-container-v5"></a>
 ## 🌌 Post-quantum container (version 5)
 
-Version **5** — written by tool version **1.11.1** — extends the version 4 header
+Version **5** — written by tool version **2.0.0** — extends the version 4 header
 with three post-quantum fields:
 
 ```text
@@ -345,13 +345,17 @@ The KEM public key and ciphertext are base64 in the header and are covered by
 the HMAC tag like every other authenticated header field. The matching command
 line options are `--kem`, `--key`, `--hybrid` and `--keygen`.
 
-> ℹ️ Kyber-768 is the official pq-crystals reference implementation, vendored
-> under `vendor/kyber/` (public domain / Apache-2.0) and wrapped by
-> `benc_kem.c` — no external library is required and the post-quantum options
-> are always available. This is the Kyber round-3 encoding that ML-KEM-768 is
-> based on, not the final FIPS 203 KDF, so keys are not interchangeable with
-> other ML-KEM implementations. The password-based path remains the
-> recommended, fully-verified mode.
+> ℹ️ **FIPS 203 ML-KEM** is provided by the vendored `mlkem-native` v2.1.0
+> reference implementation (`vendor/mlkem-native/`, Apache-2.0 OR ISC OR MIT)
+> wrapped by `benc_mlkem.c`. All three standardized parameter sets are
+> supported: **ML-KEM-512**, **ML-KEM-768**, **ML-KEM-1024**. No external
+> library is required.
+>
+> ⚠️ Legacy Kyber round-3 containers (container format v5/v6 and the
+> `ml-kem-768` identifier) are **not** supported and are rejected explicitly.
+> BENC 2.0.0 uses FIPS 203 ML-KEM with container format **v7**.
+>
+> A KEM is not a digital signature and provides no sender identity.
 
 ---
 
@@ -510,9 +514,9 @@ target_link_libraries(myapp PRIVATE libbenc::libbenc)
 ## 📚 libbenc API Reference
 
 All functions are declared in the public headers under `include/benc/`:
-`benc.h` (core / memory API), `benc_codecs.h` (compression), `benc_kem.h`
-(Kyber-768), `benc_tar.h` (tar helpers), `benc_crypto.h` (primitives),
-`benc_version.h` and `benc_export.h`.  Everything is C99, `extern "C"`-safe,
+`benc.h` (core / memory API), `benc_mlkem.h` (FIPS 203 ML-KEM),
+`benc_codecs.h` (compression), `benc_tar.h` (tar helpers),
+`benc_crypto.h` (primitives), `benc_version.h` and `benc_export.h`.  Everything is C99, `extern "C"`-safe,
 and operates on explicit inputs/outputs with no hidden global state.
 
 ### Status codes
@@ -540,10 +544,11 @@ and operates on explicit inputs/outputs with no hidden global state.
 
 | Constant | Value | Description |
 | :--- | :--- | :--- |
-| `BENC_KEM_PUBLIC_KEY_LEN` | 1184 | Kyber-768 public key size |
-| `BENC_KEM_SECRET_KEY_LEN` | 2400 | Kyber-768 secret key size |
-| `BENC_KEM_CIPHERTEXT_LEN` | 1088 | Kyber-768 ciphertext size |
-| `BENC_KEM_SHARED_SECRET_LEN` | 32 | shared secret size |
+| `BENC_MLKEM_512_*_LEN` | pk 800 / sk 1632 / ct 768 | ML-KEM-512 sizes |
+| `BENC_MLKEM_768_*_LEN` | pk 1184 / sk 2400 / ct 1088 | ML-KEM-768 sizes |
+| `BENC_MLKEM_1024_*_LEN` | pk 1568 / sk 3168 / ct 1568 | ML-KEM-1024 sizes |
+| `BENC_MLKEM_SHARED_SECRET_LEN` | 32 | shared secret size |
+| `BENC_MLKEM_MAX_*_LEN` | 1568 / 3168 / 1568 | max across parameter sets |
 | `BENC_UNLIMITED` | `UINT64_MAX` | no limit |
 
 ### Enums
@@ -676,28 +681,55 @@ benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* authenticate only, write nothing */
 ```
 
-### Keys (Kyber-768, `<benc/benc_kem.h>`)
+### ML-KEM (FIPS 203, `<benc/benc_mlkem.h>`)
+
+All three standardized parameter sets are supported.  Parameter-set
+identifiers are `BENC_MLKEM_512` (512), `BENC_MLKEM_768` (768) and
+`BENC_MLKEM_1024` (1024).
 
 ```c
-benc_kem *benc_kem_new(const char *alg);          /* "ml-kem-768" */
-void      benc_kem_free(benc_kem *kem);
-int benc_kem_keypair(benc_kem *kem, uint8_t *pk, size_t *pklen,
-                     uint8_t *sk, size_t *sklen);
-int benc_kem_encapsulate(benc_kem *kem, uint8_t *ct, size_t *ctlen,
-                         uint8_t *ss, size_t *sslen,
-                         const uint8_t *pk, size_t pklen);
-int benc_kem_decapsulate(benc_kem *kem, uint8_t *ss, size_t *sslen,
-                         const uint8_t *ct, size_t ctlen,
-                         const uint8_t *sk, size_t sklen);
-benc_status benc_kem_keygen(void *ctx, uint8_t pk[1184], uint8_t sk[2400]);
-benc_status benc_kem_fingerprint(const uint8_t pk[1184], char out_hex[17]);
+typedef int32_t benc_mlkem_param_set;
+
+int benc_mlkem_is_valid(benc_mlkem_param_set ps);
+const char *benc_mlkem_name(benc_mlkem_param_set ps);   /* "ML-KEM-768" */
+size_t benc_mlkem_public_key_len(benc_mlkem_param_set ps);
+size_t benc_mlkem_secret_key_len(benc_mlkem_param_set ps);
+size_t benc_mlkem_ciphertext_len(benc_mlkem_param_set ps);
+
+int benc_mlkem_check_public_key(benc_mlkem_param_set ps,
+                                const uint8_t *pk, size_t pk_len);
+int benc_mlkem_check_secret_key(benc_mlkem_param_set ps,
+                                const uint8_t *sk, size_t sk_len);
+
+int benc_mlkem_keygen(benc_mlkem_param_set ps,
+                      uint8_t *pk, size_t pk_cap, size_t *pk_len,
+                      uint8_t *sk, size_t sk_cap, size_t *sk_len);
+int benc_mlkem_encapsulate(benc_mlkem_param_set ps,
+                           const uint8_t *pk, size_t pk_len,
+                           uint8_t *ct, size_t ct_cap, size_t *ct_len,
+                           uint8_t *ss, size_t ss_cap, size_t *ss_len);
+int benc_mlkem_decapsulate(benc_mlkem_param_set ps,
+                           const uint8_t *ct, size_t ct_len,
+                           const uint8_t *sk, size_t sk_len,
+                           uint8_t *ss, size_t ss_cap, size_t *ss_len);
+
+benc_status benc_mlkem_fingerprint(const uint8_t *pk, size_t pk_len,
+                                   char out_hex[17]);   /* 8-byte hex */
 ```
 
-The backend is the pq-crystals **Kyber-768** reference implementation (round-3
-style).  The container tag and `BENC_KEM_ALG_NAME` are the historical string
-`"ml-kem-768"` for format compatibility, but the construction is **not**
-byte-compatible with the final FIPS 203 ML-KEM KDF.  A KEM is not a digital
-signature and provides no sender identity or non-repudiation.
+Ownership: the caller provides every output buffer and its capacity; on
+success the exact FIPS 203 length is written to `*pk_len`, `*sk_len`,
+`*ct_len`, `*ss_len`.  `BENC_E_BUFFER_TOO_SMALL` is returned when a buffer is
+too small; malformed keys return `BENC_E_FORMAT`.  Decapsulation of an invalid
+ciphertext follows FIPS 203 implicit rejection (a pseudorandom shared secret is
+returned and the call succeeds).
+
+The memory API supports PQ and hybrid modes via `benc_encrypt_opts`:
+set `mode = BENC_MODE_PQ` (no password) or `BENC_MODE_HYBRID` (password +
+ML-KEM), `mlkem_param_set`, `kem_public_key`/`kem_public_key_len`, and on
+decryption `benc_decrypt_opts.kem_secret_key`/`kem_secret_key_len`.
+`BENC_MODE_HYBRID` derives the key with HKDF-SHA256 over the ML-KEM shared
+secret and the PBKDF2 master secret.
 
 ### Utilities
 
@@ -830,7 +862,7 @@ payloads are stored uncompressed and only small files fit in memory — see
 libbenc/             self-contained library (all core functionality)
   include/benc/      public API headers (benc.h, benc_version.h, ...)
   src/               library implementation (crypto, codec, container, tar, kem, platform)
-  vendor/kyber/      vendored Kyber-768 reference (public domain / Apache-2.0)
+  vendor/mlkem-native/ vendored FIPS 203 ML-KEM (v2.1.0, Apache-2.0/ISC/MIT)
   Makefile           library build (all 17 platforms)
   VERSION            single source of version
 cli/                 thin CLI wrapper
