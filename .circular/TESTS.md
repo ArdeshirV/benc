@@ -182,3 +182,10 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 - external C (ML-KEM-768 binary) and C++ (ML-KEM-512 text+lzma2) consumers — OK
 - installed package headers/symbols — benc_mlkem.h + 11 exported functions
 - release v2.0.0: 22 assets published
+
+
+## README/example verification (2026-12-21)
+
+- CLI 136/136, API 76/76 (added v5 password container compatibility).
+- examples/ (basic_c, basic_cpp, mlkem) built against installed
+  find_package(benc 2.0) and run OK.

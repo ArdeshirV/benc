@@ -43,10 +43,11 @@
 - [🔑 Passwords & stdin](#passwords-stdin)
 - [🗜️ Compression & directories](#compression-directories)
 - [📜 Container format](#container-format)
-- [🌌 Post-quantum container (version 5)](#post-quantum-container-v5)
+- [🌌 Post-quantum container (version 7)](#post-quantum-container-v7)
 - [🛡️ Security notes](#security-notes)
 - [🚦 Exit codes](#exit-codes)
 - [🏗️ Build](#build)
+- [🧪 Tests](#tests)
 - [🗂️ Files](#files)
 - [⚖️ License](#license)
 
@@ -122,7 +123,7 @@ benc -t notes.pdf                         # force ASCII text container
 benc -n notes.pdf.bcb                    # restore the stored file name on decrypt
 ```
 
-**Post-quantum (container format version 5, tool version 2.0.0):**
+**Post-quantum (container format version 7, tool version 2.0.0):**
 
 ```console
 $ benc --keygen --output kem                     # generate an ML-KEM-768 key pair (kem.pub / kem.priv)
@@ -249,7 +250,7 @@ shows them **without the password**.
 
 ```text
 -----BEGIN BENC FILE-----
-Version: 5
+Version: 7
 KDF: PBKDF2-HMAC-SHA256
 Iterations: 210000
 Cipher: ChaCha20
@@ -285,10 +286,11 @@ Size: <bytes or ->
   different container lineage (PBKDF2-HMAC-SHA256+SHAKE256, ChaCha20-Cascade-512,
   KMAC256) and are rejected by `parse_header` with an *unsupported key
   derivation function* error.
-- 📦 **Version 5** is the current container format written by tool version
+- 📦 **Version 7** is the current container format written by tool version
   **2.0.0**: it extends the version 4 field order with the post-quantum fields
-  `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext`. Older version 1 and 4
-  containers are still readable.
+  `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext` (FIPS 203 ML-KEM).
+- 🗄️ **Version 5 and 6** (previous Kyber-era format) are still readable for
+  **password** containers; a legacy `ml-kem-768` KEM identifier is rejected.
 - 📦 The body is the payload, encrypted, followed by a 32-byte tag, base64
   encoded in 64-character lines.
 
@@ -322,17 +324,17 @@ codec, level or input kind invalidates the tag just like changing the salt.
 
 ---
 
-<a id="post-quantum-container-v5"></a>
-## 🌌 Post-quantum container (version 5)
+<a id="post-quantum-container-v7"></a>
+## 🌌 Post-quantum container (version 7)
 
-Version **5** — written by tool version **2.0.0** — extends the version 4 header
-with three post-quantum fields:
+Version **7** — written by BENC 2.0.0 — extends the canonical header with four
+FIPS 203 ML-KEM fields:
 
 ```text
 Mode: password        # password based (default), pq-only, hybrid
-KEM: none             # no KEM, or ml-kem-768
-KEM-Public-Key: <base64>    # KEM public key, base64 encoded
-KEM-Ciphertext: <base64>   # KEM encapsulated ciphertext, base64 encoded
+KEM: none             # none, or ML-KEM-512 / ML-KEM-768 / ML-KEM-1024
+KEM-Public-Key: <base64>    # ML-KEM encapsulation key, base64 encoded
+KEM-Ciphertext: <base64>   # ML-KEM ciphertext, base64 encoded
 ```
 
 - 🔐 `Mode: password` is the default and keeps the version 4 key schedule
@@ -351,9 +353,10 @@ line options are `--kem`, `--key`, `--hybrid` and `--keygen`.
 > supported: **ML-KEM-512**, **ML-KEM-768**, **ML-KEM-1024**. No external
 > library is required.
 >
-> ⚠️ Legacy Kyber round-3 containers (container format v5/v6 and the
-> `ml-kem-768` identifier) are **not** supported and are rejected explicitly.
-> BENC 2.0.0 uses FIPS 203 ML-KEM with container format **v7**.
+> ⚠️ Legacy Kyber round-3 KEM containers (the `ml-kem-768` identifier in old
+> v5/v6 containers) are **not** supported and are rejected explicitly.
+> Password-only v5/v6 containers remain readable. BENC 2.0.0 uses FIPS 203
+> ML-KEM with container format **v7**.
 >
 > A KEM is not a digital signature and provides no sender identity.
 
@@ -406,36 +409,35 @@ half-written output.
 ---
 
 <a id="using-libbenc"></a>
-## 🧩 Using `libbenc` in your own C++ code
+## 🧩 Using `libbenc` in your own C or C++ code
 
-`benc` is built on top of **libbenc**, a self-contained, dependency-free C99
-library. You can link it into your own C or C++ programs.
+`benc` is a thin CLI on top of **libbenc**, a self-contained, dependency-free
+C99 library. You can link it into your own C or C++ programs.
 
-### 1. Get the library
+### 1. Build and install the library
 
 ```console
-make library              # builds dist/libbenc/  (static + shared)
-make library TYPE=static  # static only
-make library TYPE=shared  # shared only
+# Build with CMake and install (recommended)
+cmake -S . -B build -DBUILD_CLI=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build
+cmake --install build
+
+# Or with the Makefile: the static library appears at
+make TARGET=native
+#   libbenc/dist/native/libbenc.a   headers in libbenc/include/
 ```
 
-The distribution contains only:
-
-```text
-dist/libbenc/
-├── include/benc/
-│   ├── benc.h
-│   ├── benc_export.h
-│   └── benc_version.h
-└── lib/
-    ├── libbenc.a
-    └── libbenc.so  (or .dylib / .dll)
-```
+The installed tree contains the public headers under
+`include/benc/` (`benc.h`, `benc_mlkem.h`, `benc_codecs.h`, `benc_tar.h`,
+`benc_crypto.h`, `benc_export.h`, `benc_version.h`) and the library
+(`libbenc.a` static, or `libbenc.so`/`.dylib`/`.dll` with
+`-DBUILD_SHARED_LIBS=ON`).
 
 ### 2. Include and link
 
 ```cpp
 #include <benc/benc.h>
+#include <benc/benc_mlkem.h>
 #include <cstdio>
 #include <cstring>
 
@@ -478,35 +480,48 @@ int main() {
 ### 3. Compile
 
 ```console
-# static link (self-contained executable)
-g++ -std=c++17 -O2 -I dist/libbenc/include example.cpp dist/libbenc/lib/libbenc.a -o example
+# static link against the Makefile build
+g++ -std=c++17 -O2 -Ilibbenc/include example.cpp \
+    libbenc/dist/native/libbenc.a -o example
 
-# dynamic link
-g++ -std=c++17 -O2 -I dist/libbenc/include example.cpp -L dist/libbenc/lib -lbenc -o example
-export LD_LIBRARY_PATH=dist/libbenc/lib:$LD_LIBRARY_PATH
-./example
+# or against an installed CMake package
+g++ -std=c++17 -O2 -I/usr/local/include example.cpp -L/usr/local/lib -lbenc -o example
 ```
 
 ### 4. CMake
 
 ```cmake
-find_package(libbenc REQUIRED)
-target_link_libraries(myapp PRIVATE libbenc::libbenc)
+find_package(benc 2.0 REQUIRED)
+target_link_libraries(myapp PRIVATE benc::benc)
+```
+
+### 5. Examples
+
+Compiling examples (using an installed package):
+
+```console
+cmake -S examples -B examples/build -DCMAKE_PREFIX_PATH=/usr/local
+cmake --build examples/build
+./examples/build/basic_c_example
+./examples/build/basic_cpp_example
+./examples/build/mlkem_example       # FIPS 203 ML-KEM-768 PQ round trip
 ```
 
 ### Notes for C++ users
 
 - `benc_buf` is a plain C struct; free it with `benc_buf_free()` /
-  `benc_buf_free_secure()` (the latter zeroises secret plaintext).
+  `benc_buf_free_secure()` (the latter zeroises secret plaintext first).
 - All functions return `benc_status` (negative on failure); use
   `benc_strerror()` for a human-readable message.
-- The library is **thread-safe**: independent operations may run concurrently
-  with no shared mutable state and no locks.
-- No global state, no hidden configuration — pass `benc_env`/`benc_limits`
-  explicitly (or `NULL` for defaults).
+- **Thread safety**: the API keeps no per-call global state, so independent
+  operations can run concurrently. The one exception is the LZMA2 codec, which
+  lazily builds its lookup tables on first use; two threads compressing for the
+  very first time simultaneously can race on that initialisation (the writes
+  are idempotent). Call `benc_compress()`/`benc_encrypt()` once before spawning
+  threads to avoid it. The `benc` CLI process is not thread-safe.
+- No hidden configuration: pass `benc_env`/`benc_limits` explicitly (or `NULL`
+  for defaults). Custom allocators are not yet supported (`BENC_E_UNSUPPORTED`).
 - The library never throws; it only returns status codes.
-
----
 
 ---
 
@@ -592,9 +607,10 @@ typedef int (*benc_progress_fn)(uint64_t done, uint64_t total, void *user);
 
 ### Memory API
 
-The memory API produces and consumes the **same BENC v5/v6 container format**
-(it also decrypts v4 text containers for backward compatibility)
-as the CLI, so files can be exchanged freely between the library and `benc`.
+The memory API produces and consumes the **same BENC v7 container format** as
+the CLI (text and binary), so files can be exchanged freely between the library
+and `benc`. Older v4/v5/v6 password containers remain readable; containers with
+a legacy `ml-kem-768` KEM identifier are rejected with `BENC_E_UNSUPPORTED`.
 
 ```c
 benc_status benc_encrypt(const uint8_t *in, size_t in_len,
@@ -616,11 +632,10 @@ is allocated by the library and must be released with `benc_buf_free()` (or
 resets the structure to `BENC_BUF_INIT`.
 
 Implemented options: password, iterations, compression (none/lzma2/zstd),
-level, threads, format (binary/text), stored `name`, and `limits`.
-KEM/PQ and hybrid modes are **not** implemented by the memory API and return
-`BENC_E_UNSUPPORTED`; use the CLI (`--kem` / `--key`) for post-quantum modes.
-Custom allocators (`benc_env->alloc/free`) are also not yet supported and
-return `BENC_E_UNSUPPORTED`.
+level, threads, format (binary/text), stored `name`, `limits`, and PQ/hybrid
+modes (`BENC_MODE_PQ` / `BENC_MODE_HYBRID` with `mlkem_param_set` and
+`kem_public_key` / `kem_secret_key`). Custom allocators (`benc_env->alloc/free`)
+are not yet supported and return `BENC_E_UNSUPPORTED`.
 
 ### Options
 
@@ -774,84 +789,64 @@ The Makefile knows how to build for every supported platform and prints a clear
 message when a toolchain is missing.
 
 ```console
-make                  # native build, produces ./benc (alias for `make native`)
-make native           # native build, produces ./benc
-make native-optimized # native build with -march=native (host CPU tuning) -> ./benc
-make linux            # -> build/linux/benc
-make linux-386        # -> build/linux-386/benc
+make                  # native build -> build/native/benc
+make TARGET=native    # same as `make`
+make native-optimized # -march=native (host CPU tuning) -> build/native/benc
+make linux-x86        # -> build/linux-x86/benc
 make linux-amd64      # -> build/linux-amd64/benc
 make linux-arm        # -> build/linux-arm/benc
 make linux-arm64      # -> build/linux-arm64/benc
-make macos            # -> build/macos/benc
 make macos-amd64      # -> build/macos-amd64/benc
 make macos-arm64      # -> build/macos-arm64/benc
 make macos-universal  # macOS universal, arm64 + amd64 -> build/macos-universal/benc
-make termux           # -> build/termux/benc
+make termux-arm       # -> build/termux-arm/benc
 make termux-arm64     # -> build/termux-arm64/benc
-make bsd              # -> build/bsd/benc
-make bsd-386          # -> build/bsd-386/benc
+make termux-amd64     # -> build/termux-amd64/benc
+make android-arm      # -> build/android-arm/benc
+make android-arm64    # -> build/android-arm64/benc
+make android-amd64    # -> build/android-amd64/benc
+make bsd-x86          # -> build/bsd-x86/benc
 make bsd-amd64        # -> build/bsd-amd64/benc
 make bsd-arm          # -> build/bsd-arm/benc
 make bsd-arm64        # -> build/bsd-arm64/benc
-make windows          # -> build/windows-amd64/benc.exe + build/windows-386/benc.exe
+make windows-x86      # -> build/windows-x86/benc.exe
 make windows-amd64    # -> build/windows-amd64/benc.exe
-make windows-386      # -> build/windows-386/benc.exe
 make windows-arm      # -> build/windows-arm/benc.exe
 make windows-arm64    # -> build/windows-arm64/benc.exe
-make windows-msvc     # build with MSVC (cl) from a VS developer prompt
-make nace-drex        # optional Nace Drex client -> build/nace/nace-drex
-make all-platforms    # build every platform whose toolchain is installed
-make check            # show which toolchains were detected
-make test             # run the test suite with the native build
-make install          # install into $(PREFIX)/bin (default /usr/local)
-make clean            # remove all build products
-make distclean        # same as clean
-make help             # show this target list
+make all-platforms    # build every target whose toolchain is installed
+make test             # run the CLI test suite (tests/run_tests.sh)
+make clean            # remove build products for the current TARGET
 ```
 
 > ⚡ `make native-optimized` appends `-march=native`, tuning the binary for the
 > CPU it was built on. It may not run on older or different processors — use
 > plain `make` for a portable binary.
 
-> 🪟 The Windows executables embed the application icon (`img/benc.ico`) and a
-> version resource through `benc.rc`, compiled with `windres` (from
-> `binutils-mingw-w64`) and linked into every `windows-*` build.
-
-> 🧩 `make nace-drex` builds the optional Nace Drex helper from `nace_drex*.c`.
-> Those sources are not part of this repository, so the target only works when
-> you provide them.
-
 ### 🧰 Cross toolchains
 
-Cross compilers are picked up automatically when they are on `PATH`; override
-any of them on the command line.
+Cross compilers are selected automatically by target. The library and CLI use
+the same toolchain naming; install the corresponding cross compiler or provide
+it on `PATH`.
 
-| Target | Toolchain variable | Debian/Ubuntu package |
-| :--- | :--- | :--- |
-| `windows-amd64` | `WIN64_CC` (`x86_64-w64-mingw32-gcc`) | `gcc-mingw-w64-x86-64` |
-| `windows-386` | `WIN32_CC` (`i686-w64-mingw32-gcc`) | `gcc-mingw-w64-i686` |
-| `macos` | `MACOS_CC` (osxcross `o64-clang`) | osxcross |
-| `termux` | `TERMUX_CC` (`aarch64-linux-android21-clang`) | Android NDK |
-| `linux` from a non-Linux host | `LINUX_CC` | any Linux cross gcc |
+| Target family | Compiler |
+| :--- | :--- |
+| `linux-*` | native or `*-linux-gnu-gcc` |
+| `windows-*` | `x86_64-w64-mingw32-gcc`, `i686-w64-mingw32-gcc`, `armv7-w64-mingw32-gcc`, `aarch64-w64-mingw32-gcc` |
+| `macos-*` | osxcross clang (`x86_64-apple-darwin24.1-clang`, `arm64-apple-darwin24.1-clang`) |
+| `termux-*`, `android-*` | Android NDK clang |
+| `bsd-*` | `clang` / cross gcc |
+
+### 🧱 CMake
 
 ```console
-make windows WIN64_CC=/opt/mingw/bin/x86_64-w64-mingw32-gcc
-make termux TERMUX_CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-make linux STATIC=1          # fully static binary, handy for old distros
-make DEBUG=1                 # -O0 -g3
+cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+cmake --build build-cmake
+ctest --test-dir build-cmake --output-on-failure
+cmake --install build-cmake --prefix /usr/local
 ```
 
-### 🧱 Direct build (no make)
-
-| Platform | Command |
-| :--- | :--- |
-| Linux, macOS, Termux, *BSD | `cc -std=c99 -O2 -o benc benc.c benc_codecs.c benc_tar.c` |
-| Windows, MSVC | `cl /O2 /W3 benc.c benc_codecs.c benc_tar.c bcrypt.lib /Fe:benc.exe` |
-| Windows, MinGW | `gcc -std=c99 -O2 -o benc.exe benc.c benc_codecs.c benc_tar.c -lbcrypt` |
-
-Only a C99 compiler is needed; all three source files are compiled together. The
-the default tiny model is too small. Because `size_t` is 16 bits there, Zstd
-payloads are stored uncompressed and only small files fit in memory — see
+The CMake package exports `benc::benc` (static by default; set
+`-DBUILD_SHARED_LIBS=ON` for a shared `libbenc.so`).
 
 ---
 
@@ -867,12 +862,14 @@ libbenc/             self-contained library (all core functionality)
   VERSION            single source of version
 cli/                 thin CLI wrapper
   src/main.c         entry point (calls libbenc public API only)
-  tests/             end-to-end test suite
-tests/               compatibility fixtures and test data
+tests/               unit/integration tests + CLI test suite + fixtures
 img/                 project icons
 Makefile             top-level build (builds libbenc then cli)
-README.md            this file
-LICENSE              MIT license
+README.md            this file (English)
+README.fa.md         this file (Persian)
+RELEASE_NOTES.md     release notes
+docs/MIGRATION.md    v2.0.0 ML-KEM migration guide
+LICENSE              Apache-2.0 license
 ```
 
 ## Please Donate!

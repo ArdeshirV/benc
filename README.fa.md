@@ -37,7 +37,7 @@
 - [🔑 رمزهای عبور و stdin](#passwords-stdin)
 - [🗜️ فشرده‌سازی و پوشه‌ها](#compression-directories)
 - [📜 فرمت ظرف](#container-format)
-- [🌌 ظرف پس‌کوانتومی (نسخه 7)](#post-quantum-container-v5)
+- [🌌 ظرف پس‌کوانتومی (نسخه 7)](#post-quantum-container-v7)
 - [🛡️ نکات امنیتی](#security-notes)
 - [🚦 کدهای خروج](#exit-codes)
 - [🏗️ ساخت](#build)
@@ -117,7 +117,7 @@ benc -t notes.pdf                         # اجبار به ظرف متنی ASCI
 benc -n notes.pdf.bcb                    # بازیابی نام فایل ذخیره‌شده هنگام رمزگشایی
 ```
 
-**پس‌کوانتومی (فرمت ظرف نسخه 7، نسخه ابزار 1.9.3):**
+**پس‌کوانتومی (فرمت ظرف نسخه 7، نسخه ابزار 2.0.0):**
 
 ```console
 $ benc --keygen --output kem                     # تولید جفت کلید ML-KEM (FIPS 203) (kem.pub / kem.priv)
@@ -245,7 +245,7 @@ codec، سطح و تعداد تردهای انتخاب‌شده در هدر auth
 
 ```text
 -----BEGIN BENC FILE-----
-Version: 5
+Version: 7
 KDF: PBKDF2-HMAC-SHA256
 Iterations: 210000
 Cipher: ChaCha20
@@ -282,10 +282,11 @@ Size: <bytes or ->
   ظرف دیگر تعلق دارند (PBKDF2-HMAC-SHA256+SHAKE256، ChaCha20-Cascade-512،
   KMAC256) و توسط `parse_header` با خطای *unsupported key derivation function*
   رد می‌شوند.
-- 📦 **نسخه 7** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **1.9.3** نوشته می‌شود:
-  فیلدهای پس‌کوانتومی `Mode`، `KEM`، `KEM-Public-Key` و `KEM-Ciphertext` را
-  به ترتیب فیلدهای نسخه 4 اضافه می‌کند. ظرف‌های قدیمی‌تر نسخه 1 و 4 هنوز
-  قابل خواندن‌اند.
+- 📦 **نسخه 7** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **2.0.0** نوشته می‌شود:
+  فیلدهای پس‌کوانتومی `Mode`، `KEM`، `KEM-Public-Key` و `KEM-Ciphertext`
+  (FIPS 203 ML-KEM) را به ترتیب فیلدهای نسخه 4 اضافه می‌کند.
+- 🗄️ ظرف‌های **نسخه 5 و 6** (فرمت پیشین دوران Kyber) برای حالت **رمز عبور**
+  هنوز قابل خواندن‌اند؛ شناسهٔ KEM قدیمی `ml-kem-768` رد می‌شود.
 - 📦 body بار (payload) رمزگذاری‌شده است، به دنبال آن یک tag 32-بایتی، base64
   encoded در خطوط 64-کاراکتری.
 
@@ -318,17 +319,17 @@ key = HKDF-Expand(prk, info = "benc v1.3 hybrid key v1", length = 64)
 
 ---
 
-<a id="post-quantum-container-v5"></a>
+<a id="post-quantum-container-v7"></a>
 ## 🌌 ظرف پس‌کوانتومی (نسخه 7)
 
-نسخه **5** — نوشته‌شده توسط نسخهٔ ابزار **1.9.3** — هدر نسخه 4 را با سه فیلد
-پس‌کوانتومی گسترش می‌دهد:
+نسخه **7** — نوشته‌شده توسط BENC 2.0.0 — هدر کانونیکال را با فیلدهای
+FIPS 203 ML-KEM گسترش می‌دهد:
 
 ```text
 Mode: password        # مبتنی بر رمز عبور (پیش‌فرض)، فقط-pq، ترکیبی
-KEM: none             # بدون KEM، یا ml-kem-768
-KEM-Public-Key: <base64>    # کلید عمومی KEM، base64 encoded
-KEM-Ciphertext: <base64>   # ciphertext کپسوله‌شدهٔ KEM، base64 encoded
+KEM: none             # none، یا ML-KEM-512 / ML-KEM-768 / ML-KEM-1024
+KEM-Public-Key: <base64>    # کلید کپسوله‌سازی ML-KEM، base64 encoded
+KEM-Ciphertext: <base64>   # ciphertext ML-KEM، base64 encoded
 ```
 
 - 🔐 `Mode: password` پیش‌فرض است و برنامهٔ کلید نسخه 4 را حفظ می‌کند
@@ -346,9 +347,10 @@ authenticated دیگر تحت HMAC tag قرار می‌گیرند. گزینه‌
 > ارائه می‌شود. هر سه مجموعه‌پارامتر استاندارد پشتیبانی می‌شوند:
 > **ML-KEM-512**، **ML-KEM-768**، **ML-KEM-1024**. هیچ کتابخانهٔ خارجی لازم نیست.
 >
-> ⚠️ ظرف‌های قدیمی Kyber round-3 (نسخهٔ ظرف v5/v6 و شناسهٔ `ml-kem-768`)
-> **پشتیبانی نمی‌شوند** و به‌صراحت رد می‌شوند. BENC 2.0.0 از ML-KEM مطابق
-> FIPS 203 با فرمت ظرف **v7** استفاده می‌کند.
+> ⚠️ ظرف‌های قدیمی KEM با Kyber round-3 (شناسهٔ `ml-kem-768` در ظرف‌های
+> v5/v6) **پشتیبانی نمی‌شوند** و به‌صراحت رد می‌شوند. ظرف‌های v5/v6 فقط با
+> رمز عبور همچنان خوانده می‌شوند. BENC 2.0.0 از ML-KEM مطابق FIPS 203 با
+> فرمت ظرف **v7** استفاده می‌کند.
 >
 > KEM یک امضای دیجیتال نیست و هویت فرستنده را تأیید نمی‌کند.
 
@@ -401,31 +403,28 @@ authenticated دیگر تحت HMAC tag قرار می‌گیرند. گزینه‌
 ---
 
 <a id="using-libbenc"></a>
-## 🧩 استفاده از `libbenc` در کد C++ شما
+## 🧩 استفاده از `libbenc` در کد C یا C++ شما
 
-`benc` روی **libbenc** ساخته شده است، یک کتابخانه C99 مستقل و بدون
-وابستگی. شما می‌توانید آن را در برنامه‌های C یا C++ خود لینک کنید.
+`benc` یک لایهٔ CLI نازک روی **libbenc** است، کتابخانه‌ای C99 مستقل و بدون
+وابستگی. می‌توانید آن را در برنامه‌های C یا C++ خود لینک کنید.
 
-### 1. دریافت کتابخانه
+### 1. ساخت و نصب کتابخانه
 
 ```console
-make library              # ساخت dist/libbenc/  (static + shared)
-make library TYPE=static  # فقط static
-make library TYPE=shared  # فقط shared
+# با CMake (توصیه‌شده)
+cmake -S . -B build -DBUILD_CLI=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build
+cmake --install build
+
+# یا با Makefile: کتابخانهٔ static در
+make TARGET=native
+#   libbenc/dist/native/libbenc.a   و هدرها در libbenc/include/
 ```
 
-توزیع فقط شامل موارد زیر است:
-
-```text
-dist/libbenc/
-├── include/benc/
-│   ├── benc.h
-│   ├── benc_export.h
-│   └── benc_version.h
-└── lib/
-    ├── libbenc.a
-    └── libbenc.so  (یا .dylib / .dll)
-```
+درخت نصب‌شده شامل هدرهای عمومی زیر `include/benc/` (`benc.h`،
+`benc_mlkem.h`، `benc_codecs.h`، `benc_tar.h`، `benc_crypto.h`،
+`benc_export.h`، `benc_version.h`) و کتابخانه (`libbenc.a` یا با
+`-DBUILD_SHARED_LIBS=ON` کتابخانهٔ مشترک `libbenc.so`/`.dylib`/`.dll`) است.
 
 ### 2. include و link
 
@@ -448,7 +447,7 @@ int main() {
     benc_status s = benc_encrypt(
         reinterpret_cast<const uint8_t *>(msg), std::strlen(msg), &eo, &ct);
     if (s != BENC_OK) {
-        std::fprintf(stderr, "encrypt: %s\\n", benc_strerror(s));
+        std::fprintf(stderr, "encrypt: %s\n", benc_strerror(s));
         return 1;
     }
 
@@ -459,11 +458,11 @@ int main() {
     s = benc_decrypt(ct.data, ct.len, &dopt, &pt, nullptr);
     if (s != BENC_OK) {
         benc_buf_free(&ct);
-        std::fprintf(stderr, "decrypt: %s\\n", benc_strerror(s));
+        std::fprintf(stderr, "decrypt: %s\n", benc_strerror(s));
         return 2;
     }
 
-    std::printf("%.*s\\n", (int)pt.len, reinterpret_cast<const char *>(pt.data));
+    std::printf("%.*s\n", (int)pt.len, reinterpret_cast<const char *>(pt.data));
     benc_buf_free(&ct);
     benc_buf_free_secure(&pt);
     return 0;
@@ -473,35 +472,46 @@ int main() {
 ### 3. کامپایل
 
 ```console
-# static link (اجراپذیر خودکفا)
-g++ -std=c++17 -O2 -I dist/libbenc/include example.cpp dist/libbenc/lib/libbenc.a -o example
+# لینک static با ساخت Makefile
+g++ -std=c++17 -O2 -Ilibbenc/include example.cpp \
+    libbenc/dist/native/libbenc.a -o example
 
-# dynamic link
-g++ -std=c++17 -O2 -I dist/libbenc/include example.cpp -L dist/libbenc/lib -lbenc -o example
-export LD_LIBRARY_PATH=dist/libbenc/lib:$LD_LIBRARY_PATH
-./example
+# یا با بستهٔ نصب‌شدهٔ CMake
+g++ -std=c++17 -O2 -I/usr/local/include example.cpp -L/usr/local/lib -lbenc -o example
 ```
 
 ### 4. CMake
 
 ```cmake
-find_package(libbenc REQUIRED)
-target_link_libraries(myapp PRIVATE libbenc::libbenc)
+find_package(benc 2.0 REQUIRED)
+target_link_libraries(myapp PRIVATE benc::benc)
+```
+
+### 5. مثال‌ها
+
+```console
+cmake -S examples -B examples/build -DCMAKE_PREFIX_PATH=/usr/local
+cmake --build examples/build
+./examples/build/basic_c_example
+./examples/build/basic_cpp_example
+./examples/build/mlkem_example       # دور رفت‌وبرگشت PQ با ML-KEM-768
 ```
 
 ### نکات برای کاربران C++
 
 - `benc_buf` یک struct C ساده است؛ آن را با `benc_buf_free()` /
-  `benc_buf_free_secure()` آزاد کنید (دومی plaintext secret را zeroise می‌کند).
+  `benc_buf_free_secure()` آزاد کنید (دومی ابتدا plaintext secret را zeroise می‌کند).
 - همهٔ توابع `benc_status` برمی‌گردانند (منفی در شکست)؛ از
   `benc_strerror()` برای پیام قابل خواندن انسان استفاده کنید.
-- کتابخانه **thread-safe** است: عملیات مستقل می‌توانند به‌طور همزمان بدون
-  state مشترک mutable و بدون lock اجرا شوند.
-- بدون state سراسری، بدون پیکربندی پنهان — `benc_env`/`benc_limits` را
-  صریحاً پاس دهید (یا `NULL` برای پیش‌فرض‌ها).
+- **Thread safety**: API state سراسری per-call ندارد، پس عملیات مستقل می‌توانند
+  همزمان اجرا شوند. تنها استثنا codec LZMA2 است که جدول‌های lookup خود را در
+  اولین استفاده به‌صورت lazy می‌سازد؛ دو نخ که همزمان برای نخستین بار فشرده‌سازی
+  کنند ممکن است روی آن مقداردهی اولیه race داشته باشند (نوشته‌ها idempotent هستند).
+  برای پرهیز از آن، پیش از ایجاد نخ‌ها یک بار `benc_compress()`/`benc_encrypt()`
+  را صدا بزنید. فرایند CLI `benc` thread-safe نیست.
+- بدون پیکربندی پنهان: `benc_env`/`benc_limits` را صریحاً پاس دهید (یا `NULL`
+  برای پیش‌فرض‌ها). تخصیص‌دهندهٔ سفارشی فعلاً پشتیبانی نمی‌شود (`BENC_E_UNSUPPORTED`).
 - کتابخانه هرگز throw نمی‌کند؛ فقط کدهای status برمی‌گرداند.
-
----
 
 ---
 
@@ -509,15 +519,17 @@ target_link_libraries(myapp PRIVATE libbenc::libbenc)
 ## 📚 مرجع API libbenc
 
 همهٔ توابع در هدرهای عمومی زیر `include/benc/` اعلان شده‌اند:
-`benc.h` (هسته و API حافظه)، `benc_codecs.h` (فشرده‌سازی)،
-`benc_kem.h` (ML-KEM-768)، `benc_tar.h`، `benc_crypto.h`، `benc_version.h`
-و `benc_export.h`. همه‌چیز C99 و `extern "C"`-safe است.
+`benc.h` (هسته و API حافظه)، `benc_mlkem.h` (FIPS 203 ML-KEM)،
+`benc_codecs.h` (فشرده‌سازی)، `benc_tar.h`، `benc_crypto.h`،
+`benc_version.h` و `benc_export.h`. همه‌چیز C99 و `extern "C"`-safe است.
 
-API حافظه همان فرمت ظرف BENC نسخهٔ ۵/۶ را تولید و مصرف می‌کند که CLI
+API حافظه همان فرمت ظرف BENC نسخهٔ ۷ را تولید و مصرف می‌کند که CLI
 تولید می‌کند، بنابراین فایل‌ها میان کتابخانه و `benc` قابل تبادل‌اند.
-حالت‌های KEM/PQ و hybrid در API حافظه پیاده‌سازی نشده و
-`BENC_E_UNSUPPORTED` برمی‌گردانند؛ برای آن‌ها از CLI (`--kem` / `--key`)
-استفاده کنید. تخصیص‌دهندهٔ سفارشی (`benc_env->alloc/free`) نیز فعلاً
+ظرف‌های قدیمی v4/v5/v6 با رمز عبور همچنان قابل خواندن‌اند؛ ظرف‌های دارای
+شناسهٔ KEM قدیمی `ml-kem-768` با `BENC_E_UNSUPPORTED` رد می‌شوند.
+حالت‌های PQ (`BENC_MODE_PQ`) و hybrid (`BENC_MODE_HYBRID`) در API حافظه
+پیاده‌سازی شده‌اند (`mlkem_param_set`، `kem_public_key` / `kem_secret_key`).
+تخصیص‌دهندهٔ سفارشی (`benc_env->alloc/free`) نیز فعلاً
 پشتیبانی نمی‌شود و `BENC_E_UNSUPPORTED` می‌دهد.
 
 ### کدهای status
@@ -660,22 +672,43 @@ benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* فقط authenticate، بدون نوشتن */
 ```
 
-### کلیدها
+### کلیدها (FIPS 203 ML-KEM، `<benc/benc_mlkem.h>`)
+
+هر سه مجموعه‌پارامتر استاندارد پشتیبانی می‌شوند: `BENC_MLKEM_512`،
+`BENC_MLKEM_768`، `BENC_MLKEM_1024`.
 
 ```c
-benc_kem *benc_kem_new(const char *alg);          /* "ml-kem-768" */
-void      benc_kem_free(benc_kem *kem);
-int benc_kem_keypair(benc_kem *kem, uint8_t *pk, size_t *pklen,
-                     uint8_t *sk, size_t *sklen);
-int benc_kem_encapsulate(benc_kem *kem, uint8_t *ct, size_t *ctlen,
-                         uint8_t *ss, size_t *sslen,
-                         const uint8_t *pk, size_t pklen);
-int benc_kem_decapsulate(benc_kem *kem, uint8_t *ss, size_t *sslen,
-                         const uint8_t *ct, size_t ctlen,
-                         const uint8_t *sk, size_t sklen);
-benc_status benc_kem_keygen(void *ctx, uint8_t pk[1184], uint8_t sk[2400]);
-benc_status benc_kem_fingerprint(const uint8_t pk[1184], char out_hex[17]);
+typedef int32_t benc_mlkem_param_set;
+
+int benc_mlkem_is_valid(benc_mlkem_param_set ps);
+const char *benc_mlkem_name(benc_mlkem_param_set ps);   /* "ML-KEM-768" */
+size_t benc_mlkem_public_key_len(benc_mlkem_param_set ps);
+size_t benc_mlkem_secret_key_len(benc_mlkem_param_set ps);
+size_t benc_mlkem_ciphertext_len(benc_mlkem_param_set ps);
+int benc_mlkem_check_public_key(benc_mlkem_param_set ps,
+                                const uint8_t *pk, size_t pk_len);
+int benc_mlkem_check_secret_key(benc_mlkem_param_set ps,
+                                const uint8_t *sk, size_t sk_len);
+int benc_mlkem_keygen(benc_mlkem_param_set ps,
+                      uint8_t *pk, size_t pk_cap, size_t *pk_len,
+                      uint8_t *sk, size_t sk_cap, size_t *sk_len);
+int benc_mlkem_encapsulate(benc_mlkem_param_set ps,
+                           const uint8_t *pk, size_t pk_len,
+                           uint8_t *ct, size_t ct_cap, size_t *ct_len,
+                           uint8_t *ss, size_t ss_cap, size_t *ss_len);
+int benc_mlkem_decapsulate(benc_mlkem_param_set ps,
+                           const uint8_t *ct, size_t ct_len,
+                           const uint8_t *sk, size_t sk_len,
+                           uint8_t *ss, size_t ss_cap, size_t *ss_len);
+benc_status benc_mlkem_fingerprint(const uint8_t *pk, size_t pk_len,
+                                   char out_hex[17]);   /* 8-بایت hex */
 ```
+
+اندازه‌ها: ML-KEM-512 (pk 800 / sk 1632 / ct 768)، ML-KEM-768
+(pk 1184 / sk 2400 / ct 1088)، ML-KEM-1024 (pk 1568 / sk 3168 / ct 1568)؛
+shared secret همیشه ۳۲ بایت است. بافرها توسط فراخواننده تأمین می‌شوند و
+ظرفیت آن‌ها بررسی می‌شود (`BENC_E_BUFFER_TOO_SMALL` / `BENC_E_FORMAT`).
+decapsulation برای ciphertext نامعتبر از rejection ضمنی FIPS 203 استفاده می‌کند.
 
 ### ابزارها
 
@@ -718,87 +751,66 @@ void        benc_decrypt_opts_init(benc_decrypt_opts *o);
 ## 🏗️ ساخت
 
 Makefile می‌داند چگونه برای هر پلتفرم پشتیبانی‌شده بسازد و پیام روشنی
-وقتی toolchain گمشده باشد چاپ می‌کند.
+وقتی toolchain موجود نباشد چاپ می‌کند.
 
 ```console
-make                  # ساخت native، تولید ./benc (نام مستعار `make native`)
-make native           # ساخت native، تولید ./benc
-make native-optimized # ساخت native با -march=native (tuning CPU میزبان) -> ./benc
-make linux            # -> build/linux/benc
-make linux-386        # -> build/linux-386/benc
+make                  # ساخت native -> build/native/benc
+make TARGET=native    # همان `make`
+make native-optimized # با -march=native (tuning CPU میزبان) -> build/native/benc
+make linux-x86        # -> build/linux-x86/benc
 make linux-amd64      # -> build/linux-amd64/benc
 make linux-arm        # -> build/linux-arm/benc
 make linux-arm64      # -> build/linux-arm64/benc
-make macos            # -> build/macos/benc
 make macos-amd64      # -> build/macos-amd64/benc
 make macos-arm64      # -> build/macos-arm64/benc
-make macos-universal  # macOS universal، arm64 + amd64 -> build/macos-universal/benc
-make termux           # -> build/termux/benc
+make macos-universal  # universal، arm64 + amd64 -> build/macos-universal/benc
+make termux-arm       # -> build/termux-arm/benc
 make termux-arm64     # -> build/termux-arm64/benc
-make bsd              # -> build/bsd/benc
-make bsd-386          # -> build/bsd-386/benc
+make termux-amd64     # -> build/termux-amd64/benc
+make android-arm      # -> build/android-arm/benc
+make android-arm64    # -> build/android-arm64/benc
+make android-amd64    # -> build/android-amd64/benc
+make bsd-x86          # -> build/bsd-x86/benc
 make bsd-amd64        # -> build/bsd-amd64/benc
 make bsd-arm          # -> build/bsd-arm/benc
 make bsd-arm64        # -> build/bsd-arm64/benc
-make windows          # -> build/windows-amd64/benc.exe + build/windows-386/benc.exe
+make windows-x86      # -> build/windows-x86/benc.exe
 make windows-amd64    # -> build/windows-amd64/benc.exe
-make windows-386      # -> build/windows-386/benc.exe
 make windows-arm      # -> build/windows-arm/benc.exe
 make windows-arm64    # -> build/windows-arm64/benc.exe
-make windows-msvc     # ساخت با MSVC (cl) از یک VS developer prompt
-make nace-drex        # optional Nace Drex client -> build/nace/nace-drex
-make all-platforms    # ساخت هر پلتفرمی که toolchain آن نصب باشد
-make check            # نمایش toolchainهای شناسایی‌شده
-make test             # اجرای test suite با native build
-make install          # نصب در $(PREFIX)/bin (پیش‌فرض /usr/local)
-make clean            # حذف همهٔ محصولات build
-make distclean        # همان clean
-make help             # نمایش این لیست target
+make all-platforms    # ساخت همهٔ targetهایی که toolchain آن‌ها نصب است
+make test             # اجرای test suite (tests/run_tests.sh)
+make clean            # حذف محصولات build برای TARGET جاری
 ```
 
 > ⚡ `make native-optimized` مقدار `-march=native` را اضافه می‌کند، binary را برای
 > CPU‌ای که روی آن ساخته شده tuning می‌کند. ممکن است روی پردازنده‌های قدیمی‌تر
-> یا متفاوت اجرا نشود — برای یک binary قابل حمل از `make` ساده استفاده کنید.
-
-> 🪟 Windows executableها icon برنامه (`img/benc.ico`) و یک version resource را
-> از طریق `benc.rc`، کامپایل‌شده با `windres` (از `binutils-mingw-w64`)،
-> embed می‌کنند و در هر build `windows-*` link می‌شوند.
-
-> 🧩 `make nace-drex` helper اختیاری Nace Drex را از `nace_drex*.c` می‌سازد.
-> آن sourceها بخشی از این repository نیستند، بنابراین target فقط وقتی کار می‌کند
-> که شما آن‌ها را فراهم کنید.
+> یا متفاوت اجرا نشود — برای binary قابل حمل از `make` ساده استفاده کنید.
 
 ### 🧰 Cross toolchains
 
-Cross compilerها وقتی روی `PATH` باشند به‌طور خودکار picked up می‌شوند؛ هر کدام
-را می‌توان روی command line override کرد.
+Cross compilerها بر اساس target به‌طور خودکار انتخاب می‌شوند. کتابخانه و CLI
+همان naming toolchain را به کار می‌برند.
 
-| Target | متغیر toolchain | بستهٔ Debian/Ubuntu |
-| :--- | :--- | :--- |
-| `windows-amd64` | `WIN64_CC` (`x86_64-w64-mingw32-gcc`) | `gcc-mingw-w64-x86-64` |
-| `windows-386` | `WIN32_CC` (`i686-w64-mingw32-gcc`) | `gcc-mingw-w64-i686` |
-| `macos` | `MACOS_CC` (osxcross `o64-clang`) | osxcross |
-| `termux` | `TERMUX_CC` (`aarch64-linux-android21-clang`) | Android NDK |
-| `linux` از یک host غیر-Linux | `LINUX_CC` | هر Linux cross gcc |
+| خانوادهٔ target | کامپایلر |
+| :--- | :--- |
+| `linux-*` | native یا `*-linux-gnu-gcc` |
+| `windows-*` | `x86_64-w64-mingw32-gcc`، `i686-w64-mingw32-gcc`، `armv7-w64-mingw32-gcc`، `aarch64-w64-mingw32-gcc` |
+| `macos-*` | osxcross clang (`x86_64-apple-darwin24.1-clang`، `arm64-apple-darwin24.1-clang`) |
+| `termux-*`، `android-*` | Android NDK clang |
+| `bsd-*` | `clang` / cross gcc |
+
+### 🧱 CMake
 
 ```console
-make windows WIN64_CC=/opt/mingw/bin/x86_64-w64-mingw32-gcc
-make termux TERMUX_CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang
-make linux STATIC=1          # binary کاملاً static، مفید برای distroهای قدیمی
-make DEBUG=1                 # -O0 -g3
+cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+cmake --build build-cmake
+ctest --test-dir build-cmake --output-on-failure
+cmake --install build-cmake --prefix /usr/local
 ```
 
-### 🧱 Direct build (بدون make)
-
-| Platform | دستور |
-| :--- | :--- |
-| Linux, macOS, Termux, *BSD | `cc -std=c99 -O2 -o benc benc.c benc_codecs.c benc_tar.c` |
-| Windows, MSVC | `cl /O2 /W3 benc.c benc_codecs.c benc_tar.c bcrypt.lib /Fe:benc.exe` |
-| Windows, MinGW | `gcc -std=c99 -O2 -o benc.exe benc.c benc_codecs.c benc_tar.c -lbcrypt` |
-
-فقط یک کامپایلر C99 لازم است؛ هر سه فایل منبع با هم کامپایل می‌شوند. مدل
-tiny خیلی کوچک است. چون `size_t` آنجا 16-bit است، payloadهای Zstd به‌صورت
-uncompressed ذخیره می‌شوند و فقط فایل‌های کوچک در حافظه جا می‌گیرند — ببینید
+بستهٔ CMake هدف `benc::benc` را export می‌کند (به‌طور پیش‌فرض static؛ با
+`-DBUILD_SHARED_LIBS=ON` کتابخانهٔ مشترک `libbenc.so`).
 
 ---
 
@@ -806,20 +818,22 @@ uncompressed ذخیره می‌شوند و فقط فایل‌های کوچک د�
 ## 🗂️ فایل‌ها
 
 ```text
-benc.c               CLI، فرمت ظرف و هستهٔ رمزگذاری
-benc_platform.h      لایهٔ abstraction پلتفرم (OS، tty، file، path، entropy)
-benc_kem.c           adapter ML-KEM (FIPS 203) روی پیاده‌سازی مرجع vendored
-benc_kem.h           رابط عمومی KEM
-benc_codecs.c        codecهای native LZMA2 و Zstd
-benc_codecs.h        رابط codec
-benc_tar.c           tar داخلی برای payloadهای پوشه
-benc_tar.h           رابط tar
-benc.rc              Windows resource script (icon + version info)
-img/benc.ico         icon برنامهٔ Windows
-img/benc.png         icon پروژه استفاده‌شده در این README
-Makefile             build cross-platform
-tests/run_tests.sh   test suite end-to-end (make test)
-tests/data/          fixtureهای سازگاری (خانوادهٔ نسخه 2 و 3)
+libbenc/             کتابخانهٔ مستقل (تمام قابلیت‌های هسته)
+  include/benc/      هدرهای عمومی API (benc.h، benc_mlkem.h، ...)
+  src/               پیاده‌سازی کتابخانه (crypto، codec، container، tar، mlkem، platform)
+  vendor/mlkem-native/  ML-KEM مطابق FIPS 203 (v2.1.0، Apache-2.0/ISC/MIT)
+  Makefile           build کتابخانه (همهٔ پلتفرم‌ها)
+  VERSION            منبع واحد شمارهٔ نسخه
+cli/                 لایهٔ نازک CLI
+  src/main.c         نقطهٔ ورود (فقط API عمومی libbenc را صدا می‌زند)
+tests/               تست‌های واحد/یکپارچه + test suiteٔ CLI + fixtureها
+img/                 آیکون‌های پروژه
+Makefile             build سطح بالا (ابتدا libbenc سپس cli)
+README.md            این فایل (انگلیسی)
+README.fa.md         این فایل (فارسی)
+RELEASE_NOTES.md     یادداشت‌های انتشار
+docs/MIGRATION.md    راهنمای مهاجرت v2.0.0 (ML-KEM)
+LICENSE              مجوز Apache-2.0
 ```
 
 ## Please Donate!

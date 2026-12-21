@@ -189,3 +189,20 @@ Verified the published v2.0.0 behaviour against the acceptance criteria:
   text+lzma2), version=2.0.0.
 - GitHub release v2.0.0: published 2026-12-21T01:30:15Z, 22 assets.
 No new defects found; no code changes required this cycle.
+
+
+## 2026-12-21 — README accuracy update (v2.0.0)
+
+- Corrected README.md / README.fa.md stale claims discovered by audit:
+  - container version in docs: v5 -> v7; v5/v6 password containers are still
+    readable (only legacy `ml-kem-768` KEM containers are rejected) — verified
+    with generated v5 container via CLI and API.
+  - removed nonexistent `make library`, `dist/libbenc`, `find_package(libbenc)`;
+    documented actual Makefile targets, CMake `benc::benc` package, examples.
+  - rewrote "Using libbenc" section with compilable C++ example (verified).
+  - added Tests section and CI reference; corrected build target names.
+  - QEMU: documented LZMA2 lazy table init in thread-safety note.
+- Added v5 password-container regression test (tests/api_tests.c) — API 76 tests.
+- Added examples/mlkem_example.c (FIPS 203 ML-KEM-768 PQ round-trip) and switched
+  examples/CMakeLists.txt to find_package(benc 2.0) / benc::benc; all three
+  examples build and run against the installed package.

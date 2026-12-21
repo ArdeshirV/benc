@@ -607,6 +607,56 @@ static void test_v4_container_compat(void)
     benc_buf_free(&dec);
 }
 
+/* v5 (previous Kyber-era) password container remains readable */
+static void test_v5_container_compat(void)
+{
+    static const uint8_t salt[16] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 };
+    static const uint8_t nonce[8] = { 8,9,10,11,12,13,14,15 };
+    static const uint8_t plain[5] = { 'h', 'e', 'l', 'l', 'o' };
+    char saltb[32], nonceb[32], canon[512], bodyb[128], full[2048];
+    uint8_t master[64], ct[5], mac[32], body[37];
+    benc_hmac_ctx h;
+    benc_chacha20_ctx cc;
+    benc_decrypt_opts dop;
+    benc_buf dec = BENC_BUF_INIT;
+
+    benc_pbkdf2_sha256((const uint8_t *)"pw", 2, salt, 16, 1000, master, 64, NULL);
+    memcpy(ct, plain, 5);
+    benc_chacha20_init(&cc, master, nonce);
+    benc_chacha20_xor(&cc, ct, 5);
+
+    b64_enc(salt, 16, saltb);
+    b64_enc(nonce, 8, nonceb);
+    snprintf(canon, sizeof canon,
+        "benc|5|PBKDF2-HMAC-SHA256|1000|ChaCha20|HMAC-SHA256|none|0|0|file|"
+        "%s|%s||5|password|none||\n", saltb, nonceb);
+    benc_hmac_init(&h, master + 32, 32);
+    benc_hmac_update(&h, canon, strlen(canon));
+    benc_hmac_update(&h, ct, 5);
+    benc_hmac_final(&h, mac);
+    memcpy(body, ct, 5);
+    memcpy(body + 5, mac, 32);
+    b64_enc(body, sizeof body, bodyb);
+
+    snprintf(full, sizeof full,
+        "-----BEGIN BENC FILE-----\n"
+        "Version: 5\nKDF: PBKDF2-HMAC-SHA256\nIterations: 1000\n"
+        "Cipher: ChaCha20\nMAC: HMAC-SHA256\nCompression: none\n"
+        "Compression-Level: 0\nCompression-Threads: 0\nInput: file\n"
+        "Mode: password\nKEM: none\nKEM-Public-Key: \nKEM-Ciphertext: \n"
+        "Salt: %s\nNonce: %s\nName: \nSize: 5\n"
+        "-----BEGIN BENC DATA-----\n%s\n"
+        "-----END BENC DATA-----\n-----END BENC FILE-----\n",
+        saltb, nonceb, bodyb);
+
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+    CHECK("v5 password container decrypts via API",
+          benc_decrypt((const uint8_t *)full, strlen(full), &dop, &dec, NULL) == BENC_OK &&
+          dec.len == 5 && memcmp(dec.data, "hello", 5) == 0);
+    benc_buf_free(&dec);
+}
+
 /* NULL pointer with zero length must behave like a valid empty input */
 static void test_null_zero_input(void)
 {
@@ -800,6 +850,7 @@ int main(void)
     test_strings_and_version();
     test_buffer_release();
     test_v4_container_compat();
+    test_v5_container_compat();
     test_null_zero_input();
     test_mlkem_kat();
     test_mlkem_api_pq_hybrid();
