@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Makefile
+        run: |
+          make clean
+          make TARGET=native
+      - name: Run CLI test suite
+        run: sh tests/run_tests.sh build/native/benc
+      - name: Configure CMake (tests enabled)
+        run: cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+      - name: Build with CMake
+        run: cmake --build build-cmake -j4
+      - name: Run CTest
+        run: ctest --test-dir build-cmake --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API tests with ASan/UBSan
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ilibbenc/include -Ilibbenc/src \
+            -Ilibbenc/vendor/mlkem-native -Ilibbenc/vendor/mlkem-native/src \
+            -Itests -o api_asan tests/api_tests.c \
+            libbenc/src/benc.c libbenc/src/benc_api.c libbenc/src/benc_crypto.c \
+            libbenc/src/benc_codecs.c libbenc/src/benc_tar.c \
+            libbenc/src/benc_mlkem.c libbenc/src/benc_mlkem_all.c
+      - name: Run API tests under sanitizers
+        run: ASAN_OPTIONS=detect_leaks=1 ./api_asan
