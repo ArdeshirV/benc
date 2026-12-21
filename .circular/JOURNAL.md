@@ -170,3 +170,22 @@
   tests and PQ/hybrid API tests; CLI tests updated for v7 and all ML-KEM sets.
 - Version bumped to 2.0.0; README/README.fa/RELEASE_NOTES updated; docs/MIGRATION.md.
 - Verification: KATs pass; CLI 136/136; API 75/75; ASan/UBSan clean; interop OK.
+
+
+## 2026-12-21 — post-release verification cycle (v2.0.0)
+
+Verified the published v2.0.0 behaviour against the acceptance criteria:
+- benc_encrypt_bound with PQ containers (512/768/1024, binary/text, 200 KiB):
+  output <= bound in all 6 cases.
+- benc_container_verify on PQ container: valid=0, tampered=-2; PQ decrypt needs
+  no password (returns AUTH on tamper).
+- PQ edge cases: empty input with LZMA2 round-trips to 0 bytes; tampered KEM
+  ciphertext in text header rejected (-2); wrong parameter-set key rejected
+  (-3); legacy `ml-kem-768` identifier rejected by container_info (-6).
+- CMake install to prefix: headers include benc_mlkem.h; 11 public benc_mlkem_*
+  symbols exported.
+- External C and C++ consumers (find_package(benc 2.0), static install) build,
+  link, run: PQ encrypt/decrypt round-trip OK (ML-KEM-768 binary, ML-KEM-512
+  text+lzma2), version=2.0.0.
+- GitHub release v2.0.0: published 2026-12-21T01:30:15Z, 22 assets.
+No new defects found; no code changes required this cycle.

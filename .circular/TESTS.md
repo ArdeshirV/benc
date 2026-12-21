@@ -171,3 +171,14 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
   container round trip).
 - CLI suite 109/109.
 - ASan+UBSan+leaks: API tests clean; full CLI suite clean.
+
+
+## v2.0.0 post-release verification (2026-12-21)
+
+- benc_encrypt_bound PQ (6 cases, 200 KiB) — all within bound
+- PQ container_verify valid/tampered — OK / AUTH
+- PQ empty input + LZMA2 — OK (0 bytes)
+- tampered KEM header, wrong parameter-set key, legacy identifier — rejected
+- external C (ML-KEM-768 binary) and C++ (ML-KEM-512 text+lzma2) consumers — OK
+- installed package headers/symbols — benc_mlkem.h + 11 exported functions
+- release v2.0.0: 22 assets published
