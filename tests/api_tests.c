@@ -1007,6 +1007,19 @@ static void test_stream_auth_and_cancel(void)
     CHECK("stream cancellation returns CANCELLED",
           benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) == BENC_E_CANCELLED);
     free(w.d);
+
+    /* compression level validation */
+    {
+        benc_stream_opts o2; benc_encrypt_opts e2; s_wr w2 = {0}; s_rd r2;
+        benc_stream_opts_init(&o2); benc_encrypt_opts_init(&e2);
+        e2.password = (const uint8_t *)"pw"; e2.password_len = 2; e2.iterations = 1000;
+        e2.compression = BENC_COMP_ZSTD; e2.level = 100;
+        o2.encrypt = &e2;
+        r2.d = (const uint8_t *)msg; r2.n = ml; r2.pos = 0;
+        CHECK("stream invalid zstd level rejected",
+              benc_encrypt_stream(s_rd_cb, &r2, s_wr_cb, &w2, &o2) == BENC_E_INVALID_ARG);
+        free(w2.d);
+    }
 }
 
 int main(void)

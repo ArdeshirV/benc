@@ -255,3 +255,12 @@ No new defects found; no code changes required this cycle.
 - CI: fixed sanitizer job (was missing benc_stream.c), added symbol snapshot,
   installed examples build/run, ASan CLI streaming.
 - Version 2.1.2.
+
+
+## 2026-12-22 — v2.1.2 follow-up
+
+- Streaming API now validates compression levels (lzma2 0..9, zstd 1..19, none 0),
+  matching memory API; decrypt parser also rejects invalid levels.
+- Refreshed stale .circular/PLAN.md and .circular/STATE.md to v2.1.2.
+- README.md/README.fa.md note level validation.
+- Tests: API 87, CLI 155.

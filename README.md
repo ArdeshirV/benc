@@ -279,6 +279,10 @@ benc encrypt --stream --chunk 65536 --kem k.pub big.iso big.v8
   rejects v8 containers with `BENC_E_UNSUPPORTED` — use the streaming API for
   v8, or the memory API for v7.
 
+The streaming API validates compression levels the same way as the memory
+API: `lzma2` 0..9, `zstd` 1..19, `none` 0 (invalid values return
+`BENC_E_INVALID_ARG`).
+
 The library exposes the same capability:
 
 ```c

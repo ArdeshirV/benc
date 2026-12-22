@@ -200,3 +200,10 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 - 200 MB file streaming: peak RSS ~4.6 MB (encrypt) / ~4.9 MB (decrypt).
 - ASan+UBSan+leaks: API suite and CLI streaming clean.
 - examples/stream_example verified against installed package.
+
+
+## v2.1.2 follow-up (2026-12-22)
+
+- API suite 87/87 (added streaming compression-level validation).
+- CLI 155/155.
+- PLAN.md/STATE.md refreshed; README updated.

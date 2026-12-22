@@ -345,6 +345,9 @@ static int s_header_parse(const char *line, size_t len, s_header *h)
     }
     if (s_parse_u64(f[7], fl[7], &v) || v > 22) return -1;
     h->level = (int)v;
+    if (h->comp == BENC_COMP_LZMA2 && h->level > 9) return -1;
+    if (h->comp == BENC_COMP_ZSTD && (h->level < 1 || h->level > 19)) return -1;
+    if (h->comp == BENC_COMP_NONE && h->level != 0) return -1;
     if (s_parse_u64(f[8], fl[8], &v) || v > 1024) return -1;
     h->threads = (int)v;
     if (tok_eq2(f[9], fl[9], "password")) h->mode = 0;
@@ -570,10 +573,14 @@ BENC_API benc_status benc_encrypt_stream(benc_stream_read_fn rd, void *rd_user,
         h.level = eo->compression == BENC_COMP_LZMA2 ? 6 :
                   (eo->compression == BENC_COMP_ZSTD ? 3 : 0);
     } else {
+        if (eo->compression == BENC_COMP_LZMA2 && (eo->level > 9))
+            return BENC_E_INVALID_ARG;
+        if (eo->compression == BENC_COMP_ZSTD && (eo->level < 1 || eo->level > 19))
+            return BENC_E_INVALID_ARG;
+        if (eo->compression == BENC_COMP_NONE && eo->level != 0)
+            return BENC_E_INVALID_ARG;
         h.level = eo->level;
     }
-    if (eo->compression == BENC_COMP_NONE && h.level != 0)
-        h.level = 0;
     h.iterations = eo->iterations;
     h.comp = eo->compression;
     h.threads = eo->threads < 0 ? 0 : eo->threads;
