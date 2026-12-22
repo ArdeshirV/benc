@@ -264,3 +264,11 @@ No new defects found; no code changes required this cycle.
 - Refreshed stale .circular/PLAN.md and .circular/STATE.md to v2.1.2.
 - README.md/README.fa.md note level validation.
 - Tests: API 87, CLI 155.
+
+
+## 2026-12-22 — v2.1.3 release
+
+- Committed and tagged v2.1.3 (streaming compression-level validation fix).
+- Built all 21 targets; packaged 21 zips + SHA256SUMS; release published
+  (draft=false, prerelease=false, 22 assets); benc-linux-amd64.zip verified OK.
+- Tests: CLI 155, API 87, symbol snapshot 63.
