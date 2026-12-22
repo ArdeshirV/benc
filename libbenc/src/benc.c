@@ -1953,6 +1953,7 @@ typedef struct {
     int force, use_header_name, no_name, quiet;
     int binout;                  /* --binout: write a tight binary container */
     int binout_explicit;          /* --binout was given explicitly */
+    int textout_explicit;         /* --textout was given explicitly */
     int compress;                /* COMP_* */
     int level;                   /* -1 = the codec default */
     long threads;                /* 0 = all cores / backend default */
@@ -4277,6 +4278,7 @@ static int parse_options(int argc, char **argv, int start, opts *o,
             o->binout_explicit = 1;
         } else if (!strcmp(a, "-t") || !strcmp(a, "--textout")) {
             o->binout = 0;
+            o->textout_explicit = 1;
         } else if (!strcmp(a, "-l") || !strcmp(a, "--level")) {
             uint64_t lv;
             NEED_VALUE();
@@ -4465,7 +4467,7 @@ static int cli_make_enc_stream(const opts *o, const char *in_path,
         failc(RC_USAGE, "--stream cannot encrypt a directory (use the regular mode)");
         return RC_USAGE;
     }
-    if (o->binout_explicit && !o->binout) {
+    if (o->textout_explicit || (o->binout_explicit && !o->binout)) {
         failc(RC_USAGE, "--stream writes a binary v8 container; --textout is not supported");
         return RC_USAGE;
     }

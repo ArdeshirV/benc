@@ -474,6 +474,9 @@ cp "$STDIR/out.v8" "$STDIR/named.v8"
 ( cd "$STDIR" && "$BENC" -q -f -p "$PW" named.v8 >/dev/null 2>&1 )
 expect_file "$STDIR/named" "v8 default output drops .v8 extension"
 cmp -s "$STDIR/in.bin" "$STDIR/named" && ok "v8 auto-name output round-trip" || bad "v8 auto-name output differs"
+# --textout with --stream rejected
+"$BENC" encrypt --stream --textout -q -f -p "$PW" "$STDIR/in.bin" "$STDIR/x.v8" >/dev/null 2>&1
+expect_rc "--stream with --textout rejected (usage)" 3 $?
 # compression options
 for c in none zstd; do
     "$BENC" encrypt --stream -q -f -c $c -p "$PW" "$STDIR/in.bin" "$STDIR/s$c.v8" >/dev/null 2>&1
