@@ -298,3 +298,10 @@ No new defects found; no code changes required this cycle.
   `benc_copy_file` forward declaration now `#if BENC_POSIX`.
 - Native: CLI 155/155. Windows cross-build: clean (remaining pedantic warnings
   in pre-existing code unchanged).
+
+
+## 2026-12-23 — v2.1.4 release
+
+- Version 2.1.4; all 21 targets built; 21 zips + SHA256SUMS; release published
+  (draft=false, 22 assets); benc-linux-amd64.zip verified OK.
+- Windows binary verified under Wine 10 (`benc 2.1.4`).
