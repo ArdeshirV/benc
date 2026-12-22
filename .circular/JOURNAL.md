@@ -272,3 +272,11 @@ No new defects found; no code changes required this cycle.
 - Built all 21 targets; packaged 21 zips + SHA256SUMS; release published
   (draft=false, prerelease=false, 22 assets); benc-linux-amd64.zip verified OK.
 - Tests: CLI 155, API 87, symbol snapshot 63.
+
+
+## 2026-12-22 — codified bounded parser fuzz harness
+
+- Added tests/fuzz_parser.c (deterministic xorshift mutations over v7/v8 seeds
+  and random inputs; exercises benc_container_info, benc_decrypt,
+  benc_decrypt_stream; asserts decrypt never succeeds on garbage).
+- Runs 20000 iterations clean under ASan/UBSan/leaks; wired into CI sanitizers job.

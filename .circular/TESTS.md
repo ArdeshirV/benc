@@ -207,3 +207,9 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 - API suite 87/87 (added streaming compression-level validation).
 - CLI 155/155.
 - PLAN.md/STATE.md refreshed; README updated.
+
+
+## Bounded fuzz (2026-12-22)
+
+- tests/fuzz_parser.c: 20000 iterations ASan/UBSan/leaks clean; no crash,
+  no false decryption success.

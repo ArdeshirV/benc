@@ -55,6 +55,18 @@ jobs:
             libbenc/src/benc_stream.c
       - name: Run API tests under sanitizers
         run: ASAN_OPTIONS=detect_leaks=1 ./api_asan
+      - name: Build bounded parser fuzzer with ASan/UBSan
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ilibbenc/include -Ilibbenc/src \
+            -Ilibbenc/vendor/mlkem-native -Ilibbenc/vendor/mlkem-native/src \
+            -o fuzz_asan tests/fuzz_parser.c \
+            libbenc/src/benc.c libbenc/src/benc_api.c libbenc/src/benc_crypto.c \
+            libbenc/src/benc_codecs.c libbenc/src/benc_tar.c \
+            libbenc/src/benc_mlkem.c libbenc/src/benc_mlkem_all.c \
+            libbenc/src/benc_stream.c
+      - name: Run bounded parser fuzzer
+        run: ASAN_OPTIONS=detect_leaks=1 ./fuzz_asan 20000
       - name: Build CLI with ASan/UBSan
         run: |
           cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
