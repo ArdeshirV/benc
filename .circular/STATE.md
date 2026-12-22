@@ -1,7 +1,7 @@
 # BENC Project State
 
 ## Current: v2.1.2 (release complete)
-- Branch main; HEAD/remote main = c27d5f0 (plus v2.1.2 tag c27d5f0).
+- Branch main; HEAD/remote main = 4dd06cc (v2.1.2 tag c27d5f0; follow-up fix 4dd06cc after tag).
 - Versions: libbenc/VERSION 2.1.2, benc_version.h 2.1.2, CMake 2.1.2.
 - Container formats: v7 (memory API), v8 (streaming API). v5/v6 password containers
   still readable; legacy Kyber KEM rejected (`BENC_E_UNSUPPORTED`).
