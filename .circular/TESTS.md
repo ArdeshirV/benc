@@ -189,3 +189,14 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 - CLI 136/136, API 76/76 (added v5 password container compatibility).
 - examples/ (basic_c, basic_cpp, mlkem) built against installed
   find_package(benc 2.0) and run OK.
+
+
+## v2.1.0 streaming tests (2026-12-22)
+
+- API: stream roundtrip none/lzma2/zstd (100k), PQ + hybrid, tamper,
+  truncation, cancellation -> 84/84 pass.
+- CLI: 152/152 pass (encrypt/decrypt, auto-detect, stdin/stdout, chunk=4096,
+  tamper/truncation rejection with no output file, PQ/hybrid, comp none/zstd).
+- 200 MB file streaming: peak RSS ~4.6 MB (encrypt) / ~4.9 MB (decrypt).
+- ASan+UBSan+leaks: API suite and CLI streaming clean.
+- examples/stream_example verified against installed package.

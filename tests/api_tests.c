@@ -15,6 +15,8 @@
 
 #include <benc/benc.h>
 #include <benc/benc_crypto.h>
+#include <benc/benc_mlkem.h>
+#include <benc/benc_stream.h>
 #include <benc/benc_version.h>
 
 #include <stdio.h>
@@ -858,6 +860,132 @@ static void test_mlkem_api_pq_hybrid(void)
 
 }
 
+/* ---------------- streaming API tests ---------------- */
+typedef struct { const uint8_t *d; size_t n, pos; } s_rd;
+typedef struct { uint8_t *d; size_t n, cap; } s_wr;
+static int s_rd_cb(void *u, uint8_t *b, size_t c, size_t *g)
+{
+    s_rd *r = u; size_t k = r->n - r->pos; if (k > c) k = c;
+    memcpy(b, r->d + r->pos, k); r->pos += k; *g = k; return 0;
+}
+static int s_wr_cb(void *u, const uint8_t *b, size_t l, size_t *s)
+{
+    s_wr *w = u;
+    if (w->n + l > w->cap) { size_t nc = w->cap ? w->cap * 2 : 1024;
+        while (nc < w->n + l) nc *= 2;
+        w->d = realloc(w->d, nc); if (!w->d) return -1; w->cap = nc; }
+    memcpy(w->d + w->n, b, l); w->n += l; *s = l; return 0;
+}
+static int s_cancel_cb(void *u) { (void)u; return 1; }
+
+static void test_stream_roundtrip(void)
+{
+    size_t n = 100000, k;
+    uint8_t *p = malloc(n);
+    int comp, ok = 1;
+    for (k = 0; k < n; k++) p[k] = (uint8_t)(k * 31 + 7);
+    for (comp = BENC_COMP_NONE; comp <= BENC_COMP_ZSTD; comp++) {
+        benc_encrypt_opts eo; benc_decrypt_opts dop;
+        benc_stream_opts so, sd;
+        s_rd r; s_wr w = {0}, o = {0};
+        benc_stream_opts_init(&so); benc_stream_opts_init(&sd);
+        benc_encrypt_opts_init(&eo);
+        eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+        eo.iterations = 1000; eo.compression = comp;
+        so.encrypt = &eo; so.chunk_size = 4096;
+        r.d = p; r.n = n; r.pos = 0;
+        if (benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) != BENC_OK) ok = 0;
+        benc_decrypt_opts_init(&dop);
+        dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+        sd.decrypt = &dop; sd.chunk_size = 4096;
+        r.d = w.d; r.n = w.n; r.pos = 0;
+        if (benc_decrypt_stream(s_rd_cb, &r, s_wr_cb, &o, &sd) != BENC_OK ||
+            o.n != n || memcmp(o.d, p, n) != 0) ok = 0;
+        free(w.d); free(o.d);
+    }
+    CHECK("stream roundtrip (none/lzma2/zstd, 100k)", ok);
+    free(p);
+}
+
+static void test_stream_pq_hybrid(void)
+{
+    int ps_set[1] = { BENC_MLKEM_768 };
+    int ok = 1, mode;
+    uint8_t pk[BENC_MLKEM_MAX_PUBLIC_KEY_LEN], sk[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+    size_t pkl = 0, skl = 0;
+    uint8_t message[5000];
+    size_t i;
+    for (i = 0; i < sizeof message; i++) message[i] = (uint8_t)i;
+
+    benc_mlkem_keygen(ps_set[0], pk, sizeof pk, &pkl, sk, sizeof sk, &skl);
+    for (mode = BENC_MODE_PQ; mode <= BENC_MODE_HYBRID; mode++) {
+        benc_encrypt_opts eo; benc_decrypt_opts dop;
+        benc_stream_opts so, sd;
+        s_rd r; s_wr w = {0}, o = {0};
+        benc_stream_opts_init(&so); benc_stream_opts_init(&sd);
+        benc_encrypt_opts_init(&eo);
+        eo.mode = mode; eo.mlkem_param_set = ps_set[0];
+        eo.kem_public_key = pk; eo.kem_public_key_len = pkl;
+        eo.iterations = 1000; eo.compression = BENC_COMP_LZMA2;
+        if (mode == BENC_MODE_HYBRID) { eo.password = (const uint8_t *)"pw"; eo.password_len = 2; }
+        so.encrypt = &eo; so.chunk_size = 4096;
+        r.d = message; r.n = sizeof message; r.pos = 0;
+        if (benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) != BENC_OK) ok = 0;
+        benc_decrypt_opts_init(&dop);
+        dop.kem_secret_key = sk; dop.kem_secret_key_len = skl;
+        if (mode == BENC_MODE_HYBRID) { dop.password = (const uint8_t *)"pw"; dop.password_len = 2; }
+        sd.decrypt = &dop; sd.chunk_size = 4096;
+        r.d = w.d; r.n = w.n; r.pos = 0;
+        if (benc_decrypt_stream(s_rd_cb, &r, s_wr_cb, &o, &sd) != BENC_OK ||
+            o.n != sizeof message || memcmp(o.d, message, sizeof message) != 0) ok = 0;
+        free(w.d); free(o.d);
+    }
+    CHECK("stream PQ and hybrid roundtrip", ok);
+    benc_zeroize(sk, sizeof sk);
+}
+
+static void test_stream_auth_and_cancel(void)
+{
+    benc_encrypt_opts eo; benc_decrypt_opts dop;
+    benc_stream_opts so, sd;
+    s_rd r; s_wr w = {0}, o = {0};
+    const char *msg = "streaming auth test";
+    size_t ml = strlen(msg);
+
+    benc_stream_opts_init(&so); benc_stream_opts_init(&sd);
+    benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+    eo.iterations = 1000; eo.compression = BENC_COMP_NONE;
+    so.encrypt = &eo; so.chunk_size = 4096;
+    r.d = (const uint8_t *)msg; r.n = ml; r.pos = 0;
+    CHECK("stream encrypt", benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) == BENC_OK);
+
+    /* tamper */
+    w.d[w.n - 4] ^= 1;
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+    sd.decrypt = &dop; sd.chunk_size = 4096;
+    r.d = w.d; r.n = w.n; r.pos = 0;
+    CHECK("stream tamper rejected",
+          benc_decrypt_stream(s_rd_cb, &r, s_wr_cb, &o, &sd) == BENC_E_AUTH);
+    free(o.d); o.d = NULL; o.n = o.cap = 0;
+
+    /* truncate */
+    r.d = w.d; r.n = w.n - 6; r.pos = 0;
+    CHECK("stream truncation rejected",
+          benc_decrypt_stream(s_rd_cb, &r, s_wr_cb, &o, &sd) != BENC_OK);
+    free(w.d); free(o.d);
+    w.d = NULL; w.n = w.cap = 0; o.d = NULL; o.n = o.cap = 0;
+
+    /* cancel */
+    benc_stream_opts_init(&so); so.encrypt = &eo; so.chunk_size = 4096;
+    so.cancel = s_cancel_cb;
+    r.d = (const uint8_t *)msg; r.n = ml; r.pos = 0;
+    CHECK("stream cancellation returns CANCELLED",
+          benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) == BENC_E_CANCELLED);
+    free(w.d);
+}
+
 int main(void)
 {
     printf("== benc library/API tests (version %s) ==\n", benc_version());
@@ -880,6 +1008,9 @@ int main(void)
     test_null_zero_input();
     test_mlkem_kat();
     test_legacy_kem_rejected();
+    test_stream_roundtrip();
+    test_stream_pq_hybrid();
+    test_stream_auth_and_cancel();
     test_mlkem_api_pq_hybrid();
 
     printf("\n%d tests, %d failed\n", tests_run, tests_failed);

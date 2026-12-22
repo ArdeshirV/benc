@@ -1,92 +1,53 @@
-# 🔐 benc v2.0.1 — FIPS 203 ML-KEM (patch release)
+# 🔐 benc v2.1.0 — Streaming & File API (container v8)
 
 **Tiny, dependency-free file & directory encryption — one password, one file.**
-PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · **FIPS 203 ML-KEM**
-
-> ⚠️ **Breaking release.** Legacy Kyber round-3 support and v5/v6 containers
-> are removed. See `docs/MIGRATION.md`.
+PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · FIPS 203 ML-KEM · **Streaming**
 
 ---
 
 ## ✨ Highlights
 
-- **Patch release** fixing API error-code consistency and adding CI
-- **Genuine NIST FIPS 203 ML-KEM** — ML-KEM-512, ML-KEM-768, ML-KEM-1024
-- **Unified ML-KEM public API** (`<benc/benc_mlkem.h>`) with parameter-set selection
-- **PQ and hybrid modes in the memory API** (previously CLI-only)
-- **Container format v7** with unambiguous FIPS 203 algorithm identifiers
-- **Legacy Kyber round-3 removed** and rejected explicitly
-- Verified against official mlkem-native FIPS 203 known-answer vectors
+- **Streaming & File API** in `libbenc` (`<benc/benc_stream.h>`) and `benc` CLI
+- Genuine incremental, bounded-memory encryption/decryption (new **v8** segmented container)
+- `--stream` / `--chunk` CLI options; `-` for stdin/stdout pipelines
+- `benc_encrypt_stream`, `benc_decrypt_stream`, `benc_encrypt_file`, `benc_decrypt_file`
+- Per-chunk authentication with hash chaining; truncation/reorder/tamper detection
+- Atomic file output: failed or cancelled runs never leave a partial output file
+- `benc info` understands v8 containers
+- Existing v7 memory API, CLI and formats unchanged
 
 ---
 
-## 🔐 Cryptographic modernization
+## 🌊 Streaming (v8 container)
 
-### FIPS 203 ML-KEM
+For large inputs and pipes, `--stream` processes the payload in fixed chunks:
 
-| Parameter set | Public key | Secret key | Ciphertext | Shared secret |
-|---------------|-----------:|-----------:|-----------:|--------------:|
-| ML-KEM-512  | 800  | 1632 | 768  | 32 |
-| ML-KEM-768  | 1184 | 2400 | 1088 | 32 |
-| ML-KEM-1024 | 1568 | 3168 | 1568 | 32 |
+```console
+benc encrypt --stream -p pw big.iso big.v8
+benc decrypt -p pw big.v8 big.iso            # auto-detected
+benc encrypt --stream -p pw - - < big.iso > big.v8
+benc decrypt --stream -p pw big.v8 - > big.iso
+```
 
-Backend: vendored **mlkem-native v2.1.0** (`libbenc/vendor/mlkem-native/`,
-Apache-2.0 OR ISC OR MIT), portable C backend, BENC platform RNG and wipe
-callbacks.
-
-### FIPS 203 verification
-
-Known-answer tests (mlkem-native official vectors) pass for all three sets:
-key generation, encapsulation, decapsulation and shared-secret agreement.
-The API performs FIPS 203 input checks (public-key modulus check, key
-encoding checks) and implicit rejection on invalid ciphertexts.
-
-> This is **not** a formal NIST validation or FIPS 140 certification.
-
-### Hybrid construction
-
-PBKDF2-HMAC-SHA256 → 64-byte master. HKDF-SHA256(ikm = ML-KEM shared secret,
-salt = master) → PRK; HKDF-SHA256(ikm = PRK, info = `"benc v1.3 hybrid key v1"`)
-→ 64-byte key (32-byte ChaCha20 key + 32-byte HMAC key).
+- Header (salt, nonce, mode, ML-KEM material, compression) is bound into the MAC chain.
+- Each chunk: `HMAC(prev || idx || len || ciphertext)`; end record
+  `HMAC(prev || "END" || nchunks || total_ct)` detects truncation, reordering,
+  duplication and modification.
+- Plaintext for a chunk is written **only after** that chunk's MAC verifies.
+- File helpers write to a temp file and rename only after the end record verifies.
+- Streaming to stdout emits verified chunks incrementally; failures are reported
+  on stderr with a non-zero exit (documented trust model).
+- Compression none/lzma2/zstd, password/PQ/hybrid modes supported per chunk.
+- Measured peak RSS ~5 MB for a 200 MB file (default 1 MiB chunk).
 
 ---
 
 ## 🧩 Library & API
 
-### 2.0.1 fixes
-- API returns `BENC_E_UNSUPPORTED` (-7) for legacy `ml-kem-768` containers
-  (consistent with CLI exit code 7 and documentation).
-- Exercise adapter error mapping fixed: mlkem-native `MLK_ERR_RNG_FAIL` →
-  `BENC_E_RANDOM`, `OUT_OF_MEMORY` → `BENC_E_NOMEM`, `INVALID_PK/SK` →
-  `BENC_E_FORMAT`.
-- README/README.fa aligned with the implemented API; examples switched to
-  `find_package(benc 2.0)`; new `mlkem_example.c`.
-- CI workflow added (`.github/workflows/ci.yml`).
-
-- New `benc_mlkem.h`: `benc_mlkem_keygen`, `benc_mlkem_encapsulate`,
-  `benc_mlkem_decapsulate`, `benc_mlkem_check_public_key`,
-  `benc_mlkem_check_secret_key`, `benc_mlkem_name`, size helpers,
-  `benc_mlkem_fingerprint`.
-- `benc_encrypt_opts` gains `mlkem_param_set`; `BENC_MODE_PQ` and
-  `BENC_MODE_HYBRID` now work in `benc_encrypt` / `benc_decrypt`.
-- `benc_info` exposes `kem_param_set`; `benc_selftest` covers ML-KEM.
-- Removed: `benc_kem.h`, `benc_kem_*` functions, `BENC_KEM_*_LEN` macros.
-
----
-
-## 🖥️ CLI
-
-```
-benc --keygen=512|768|1024 --output kem   # default ML-KEM-768
-benc encrypt --kem kem.pub file           # PQ-only
-benc encrypt --hybrid --kem kem.pub -p pw file
-benc decrypt --key kem.priv file.bcb      # PQ-only
-benc decrypt --hybrid --key kem.priv -p pw file.bcb
-benc info file.bcb                        # Mode / KEM / pubkey fingerprint
-```
-
-`benc info` now reports the container mode, KEM parameter set, public-key
-fingerprint and ciphertext size.
+- New public header `<benc/benc_stream.h>` (installed, exported symbols).
+- `benc_encrypt_opts.progress` is now invoked during compression; returns
+  `BENC_E_CANCELLED` on cancellation.
+- Options structs validated (`struct_size`).
 
 ---
 
@@ -94,38 +55,24 @@ fingerprint and ciphertext size.
 
 | Layer | Result |
 |-------|--------|
-| FIPS 203 ML-KEM KATs (512/768/1024) | ✅ pass |
-| CLI suite (`tests/run_tests.sh`) | ✅ 136/136 pass |
-| Library/API suite (CTest `benc_api`) | ✅ 78/78 pass |
-| ASan + UBSan + leak detection | ✅ clean (API suite) |
-| CLI ↔ API interop (PQ + hybrid, both ways) | ✅ verified |
-| External C/C++ consumers (`find_package`) | ✅ pass |
+| CLI suite (`tests/run_tests.sh`) | ✅ 152/152 pass (16 new streaming tests) |
+| Library/API suite (CTest `benc_api`) | ✅ 84/84 pass (stream none/lzma2/zstd, PQ, hybrid, tamper, truncation, cancel) |
+| ASan + UBSan + leak detection | ✅ clean (API suite + CLI streaming) |
+| 200 MB file streaming round-trip | ✅ peak RSS ~4.6 MB encrypt / ~4.9 MB decrypt |
+| External C/C++/stream examples (`find_package(benc 2.1)`) | ✅ build and run |
 | Makefile + CMake static/shared + install + ctest | ✅ clean |
 | Cross-platform builds | compile-verified (not runtime-tested) |
 
 ---
 
-## 📦 Downloads
-
-All platform archives and `SHA256SUMS` are attached to this release.
-Asset names follow `benc-<platform>-<arch>.zip`.
-
----
-
-## 🔎 Integrity Verification
-
-```console
-sha256sum -c SHA256SUMS
-```
-
----
-
 ## ⚠️ Compatibility
 
-- **Container format v7 only**; v5/v6 (Kyber round-3) containers are rejected.
-- **API breaking changes** — see `docs/MIGRATION.md`.
-- PQ/hybrid key files: raw binary (`--binout`) or base64 text.
-- Cross-compiled binaries are compile-verified only.
+- **v8** is a new container version; v7/v5/v6 password containers remain readable
+  by the memory API and CLI. Legacy Kyber KEM containers remain rejected.
+- v8 is binary only (`--textout` not applicable).
+- No public API/ABI break; additive functions only (version 2.1.0).
+- Not NIST-validated / FIPS 140 certified (ML-KEM is tested against official
+  FIPS 203 KAT vectors only).
 
 ---
 

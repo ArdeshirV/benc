@@ -117,7 +117,7 @@ benc -t notes.pdf                         # اجبار به ظرف متنی ASCI
 benc -n notes.pdf.bcb                    # بازیابی نام فایل ذخیره‌شده هنگام رمزگشایی
 ```
 
-**پس‌کوانتومی (فرمت ظرف نسخه 7، نسخه ابزار 2.0.1):**
+**پس‌کوانتومی (فرمت ظرف نسخه 7، نسخه ابزار 2.1.0):**
 
 ```console
 $ benc --keygen --output kem                     # تولید جفت کلید ML-KEM (FIPS 203) (kem.pub / kem.priv)
@@ -282,7 +282,7 @@ Size: <bytes or ->
   ظرف دیگر تعلق دارند (PBKDF2-HMAC-SHA256+SHAKE256، ChaCha20-Cascade-512،
   KMAC256) و توسط `parse_header` با خطای *unsupported key derivation function*
   رد می‌شوند.
-- 📦 **نسخه 7** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **2.0.1** نوشته می‌شود:
+- 📦 **نسخه 7** فرمت ظرف فعلی است که توسط نسخهٔ ابزار **2.1.0** نوشته می‌شود:
   فیلدهای پس‌کوانتومی `Mode`، `KEM`، `KEM-Public-Key` و `KEM-Ciphertext`
   (FIPS 203 ML-KEM) را به ترتیب فیلدهای نسخه 4 اضافه می‌کند.
 - 🗄️ ظرف‌های **نسخه 5 و 6** (فرمت پیشین دوران Kyber) برای حالت **رمز عبور**
@@ -322,7 +322,7 @@ key = HKDF-Expand(prk, info = "benc v1.3 hybrid key v1", length = 64)
 <a id="post-quantum-container-v7"></a>
 ## 🌌 ظرف پس‌کوانتومی (نسخه 7)
 
-نسخه **7** — نوشته‌شده توسط BENC 2.0.1 — هدر کانونیکال را با فیلدهای
+نسخه **7** — نوشته‌شده توسط BENC 2.1.0 — هدر کانونیکال را با فیلدهای
 FIPS 203 ML-KEM گسترش می‌دهد:
 
 ```text
@@ -349,7 +349,7 @@ authenticated دیگر تحت HMAC tag قرار می‌گیرند. گزینه‌
 >
 > ⚠️ ظرف‌های قدیمی KEM با Kyber round-3 (شناسهٔ `ml-kem-768` در ظرف‌های
 > v5/v6) **پشتیبانی نمی‌شوند** و به‌صراحت رد می‌شوند. ظرف‌های v5/v6 فقط با
-> رمز عبور همچنان خوانده می‌شوند. BENC 2.0.1 از ML-KEM مطابق FIPS 203 با
+> رمز عبور همچنان خوانده می‌شوند. BENC 2.1.0 از ML-KEM مطابق FIPS 203 با
 > فرمت ظرف **v7** استفاده می‌کند.
 >
 > KEM یک امضای دیجیتال نیست و هویت فرستنده را تأیید نمی‌کند.
@@ -519,7 +519,8 @@ cmake --build examples/build
 ## 📚 مرجع API libbenc
 
 همهٔ توابع در هدرهای عمومی زیر `include/benc/` اعلان شده‌اند:
-`benc.h` (هسته و API حافظه)، `benc_mlkem.h` (FIPS 203 ML-KEM)،
+`benc.h` (هسته و API حافظه)، `benc_stream.h` (API جریانی/فایل)،
+`benc_mlkem.h` (FIPS 203 ML-KEM)،
 `benc_codecs.h` (فشرده‌سازی)، `benc_tar.h`، `benc_crypto.h`،
 `benc_version.h` و `benc_export.h`. همه‌چیز C99 و `extern "C"`-safe است.
 
@@ -671,6 +672,19 @@ benc_status benc_container_info(const uint8_t *in, size_t in_len, void *info);
 benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* فقط authenticate، بدون نوشتن */
 ```
+
+### جریان و فایل (`<benc/benc_stream.h>`)
+
+```c
+void benc_stream_opts_init(benc_stream_opts *o);
+benc_status benc_encrypt_stream(benc_stream_read_fn, void*, benc_stream_write_fn, void*, const benc_stream_opts*);
+benc_status benc_decrypt_stream(benc_stream_read_fn, void*, benc_stream_write_fn, void*, const benc_stream_opts*);
+benc_status benc_encrypt_file(const char *in, const char *out, int force, const benc_stream_opts*);
+benc_status benc_decrypt_file(const char *in, const char *out, int force, const benc_stream_opts*);
+```
+
+هر تکه پیش از نوشتن plaintext احراز هویت می‌شود؛ حافظهٔ مصرفی محدود به
+چند برابر `chunk_size` است (برای فایل ۲۰۰ مگابایتی حدود ۵ مگابایت).
 
 ### کلیدها (FIPS 203 ML-KEM، `<benc/benc_mlkem.h>`)
 

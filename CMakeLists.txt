@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(benc VERSION 2.0.1 LANGUAGES C)
+project(benc VERSION 2.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -16,8 +16,8 @@ option(BUILD_TESTS "Build tests" OFF)
 include(GNUInstallDirs)
 
 set(LIBBENC_VERSION_MAJOR 2)
-set(LIBBENC_VERSION_MINOR 0)
-set(LIBBENC_VERSION_PATCH 1)
+set(LIBBENC_VERSION_MINOR 1)
+set(LIBBENC_VERSION_PATCH 0)
 
 add_library(benc_static STATIC
     libbenc/src/benc.c
@@ -27,6 +27,7 @@ add_library(benc_static STATIC
     libbenc/src/benc_tar.c
     libbenc/src/benc_mlkem.c
     libbenc/src/benc_mlkem_all.c
+    libbenc/src/benc_stream.c
 )
 
 target_include_directories(benc_static PUBLIC
@@ -54,6 +55,7 @@ if(BUILD_SHARED_LIBS)
         libbenc/src/benc_tar.c
         libbenc/src/benc_mlkem.c
         libbenc/src/benc_mlkem_all.c
+        libbenc/src/benc_stream.c
     )
     target_include_directories(benc_shared PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include>
@@ -73,7 +75,7 @@ if(BUILD_SHARED_LIBS)
         OUTPUT_NAME benc
         VERSION ${PROJECT_VERSION}
         SOVERSION ${LIBBENC_VERSION_MAJOR}
-        PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_codecs.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_tar.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_export.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_platform.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_version.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_crypto.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_mlkem.h"
+        PUBLIC_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_codecs.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_tar.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_export.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_platform.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_version.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_crypto.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_mlkem.h;${CMAKE_CURRENT_SOURCE_DIR}/libbenc/include/benc/benc_stream.h"
     )
     add_library(benc ALIAS benc_shared)
 else()

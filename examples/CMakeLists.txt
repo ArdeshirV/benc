@@ -13,3 +13,6 @@ target_link_libraries(basic_cpp_example PRIVATE benc::benc)
 
 add_executable(mlkem_example mlkem_example.c)
 target_link_libraries(mlkem_example PRIVATE benc::benc)
+
+add_executable(stream_example stream_example.c)
+target_link_libraries(stream_example PRIVATE benc::benc)

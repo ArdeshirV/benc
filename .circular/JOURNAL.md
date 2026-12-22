@@ -217,3 +217,18 @@ No new defects found; no code changes required this cycle.
   BENC_E_RANDOM, MLK_ERR_OUT_OF_MEMORY (-2) -> BENC_E_NOMEM, INVALID_PK/SK
   (-4/-5) -> BENC_E_FORMAT, else BENC_E_INTERNAL (was swapping -2/-1).
 - Tests: CLI 136, API 78 (2 new legacy-KEM checks), ASan/UBSan clean.
+
+
+## 2026-12-22 — v2.1.0 streaming/file API
+
+- Designed v8 segmented container (see .circular/streaming-design.md).
+- Implemented libbenc/src/benc_stream.c + include/benc/benc_stream.h:
+  benc_encrypt_stream/decrypt_stream, benc_encrypt_file/decrypt_file,
+  benc_stream_opts with progress + cancel callbacks.
+- CLI: --stream, --chunk, '-' stdin/stdout, auto-detect v8 decrypt,
+  v8 info output, PQ/hybrid/compression per chunk.
+- Fixed PQ-only streaming decrypt wrongly asking for a password.
+- Wired benc_encrypt_opts.progress into compression codecs (BENC_E_CANCELLED).
+- Tests: CLI 152 (16 streaming), API 84 (7 streaming checks), ASan/UBSan clean.
+- Measured 200MB round-trip peak RSS ~4.6MB/4.9MB.
+- Version 2.1.0; docs/release notes/examples updated.

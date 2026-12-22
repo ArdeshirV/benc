@@ -424,6 +424,55 @@ else
     ok "kem: skipped (not available in this build)"
 fi
 
+echo "== streaming v8 API/CLI =="
+STDIR="$WORK/stream"; mkdir -p "$STDIR"
+head -c 300000 /dev/urandom > "$STDIR/in.bin" 2>/dev/null || dd if=/dev/urandom of="$STDIR/in.bin" bs=1024 count=300 2>/dev/null
+"$BENC" encrypt --stream -q -f -p "$PW" "$STDIR/in.bin" "$STDIR/out.v8" >/dev/null 2>&1
+expect_rc "stream encrypt succeeds" 0 $?
+head -c 7 "$STDIR/out.v8" | grep -q '^benc|8|' && ok "stream container is v8" || bad "stream container header wrong"
+"$BENC" info "$STDIR/in.bin.v8" >/dev/null 2>&1 || true
+# auto-detect decrypt without --stream
+"$BENC" decrypt -q -f -p "$PW" "$STDIR/out.v8" "$STDIR/dec.bin" >/dev/null 2>&1
+expect_rc "stream decrypt auto-detect succeeds" 0 $?
+cmp -s "$STDIR/in.bin" "$STDIR/dec.bin" && ok "stream round-trip (300k)" || bad "stream round-trip differs"
+# stdin/stdout pipeline
+cat "$STDIR/in.bin" | "$BENC" encrypt --stream -q -p "$PW" - - > "$STDIR/pipe.v8" 2>/dev/null
+expect_rc "stream encrypt stdin->stdout" 0 $?
+"$BENC" decrypt --stream -q -p "$PW" "$STDIR/pipe.v8" - > "$STDIR/pipe.dec" 2>/dev/null
+expect_rc "stream decrypt ->stdout" 0 $?
+cmp -s "$STDIR/in.bin" "$STDIR/pipe.dec" && ok "stdin/stdout stream round-trip" || bad "stdin/stdout stream differs"
+# chunk option
+"$BENC" encrypt --stream -q -f --chunk 4096 -p "$PW" "$STDIR/in.bin" "$STDIR/c4k.v8" >/dev/null 2>&1
+"$BENC" decrypt -q -f -p "$PW" "$STDIR/c4k.v8" "$STDIR/c4k.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/c4k.out" && ok "stream chunk=4096 round-trip" || bad "stream chunk=4096 differs"
+# tamper -> auth failure, no output
+cp "$STDIR/out.v8" "$STDIR/tamper.v8"
+printf '\xff' | dd of="$STDIR/tamper.v8" bs=1 seek=2000 conv=notrunc 2>/dev/null
+rm -f "$STDIR/tamper.out"
+"$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/tamper.v8" "$STDIR/tamper.out" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "stream tamper rejected (exit 2)" || bad "stream tamper exit code wrong"
+expect_file_missing "no output for tampered stream" "$STDIR/tamper.out"
+# truncation -> format error, no output
+head -c 100000 "$STDIR/out.v8" > "$STDIR/trunc.v8"
+rm -f "$STDIR/trunc.out"
+"$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/trunc.v8" "$STDIR/trunc.out" >/dev/null 2>&1
+[ $? -eq 6 ] && ok "stream truncation rejected (exit 6)" || bad "stream truncation exit code wrong"
+expect_file_missing "no output for truncated stream" "$STDIR/trunc.out"
+# PQ + hybrid streaming
+"$BENC" --keygen=768 -f --output "$STDIR/k" >/dev/null 2>&1
+"$BENC" encrypt --stream -q -f --kem "$STDIR/k.pub" "$STDIR/in.bin" "$STDIR/pq.v8" >/dev/null 2>&1
+"$BENC" decrypt --stream -q -f --key "$STDIR/k.priv" "$STDIR/pq.v8" "$STDIR/pq.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/pq.out" && ok "PQ stream round-trip" || bad "PQ stream differs"
+"$BENC" encrypt --stream -q -f --hybrid --kem "$STDIR/k.pub" -p "$PW" "$STDIR/in.bin" "$STDIR/hy.v8" >/dev/null 2>&1
+"$BENC" decrypt --stream -q -f --hybrid --key "$STDIR/k.priv" -p "$PW" "$STDIR/hy.v8" "$STDIR/hy.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/hy.out" && ok "hybrid stream round-trip" || bad "hybrid stream differs"
+# compression options
+for c in none zstd; do
+    "$BENC" encrypt --stream -q -f -c $c -p "$PW" "$STDIR/in.bin" "$STDIR/s$c.v8" >/dev/null 2>&1
+    "$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/s$c.v8" "$STDIR/s$c.out" >/dev/null 2>&1
+    cmp -s "$STDIR/in.bin" "$STDIR/s$c.out" && ok "stream comp=$c round-trip" || bad "stream comp=$c differs"
+done
+
 echo "== ML-KEM all parameter sets (FIPS 203) =="
 for ps in 512 768 1024; do
     rm -rf "$WORK/mk$ps" "$WORK/mk$ps.bcb" "$WORK/mk$ps.out"

@@ -91,7 +91,7 @@ DIST_DIR := dist/$(TARGET)
 MLKEM_VENDOR = vendor/mlkem-native
 
 SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_tar.c \
-       src/benc_mlkem.c src/benc_mlkem_all.c
+       src/benc_mlkem.c src/benc_mlkem_all.c src/benc_stream.c
 
 OBJS = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
 

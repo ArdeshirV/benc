@@ -42,6 +42,7 @@
 - [🧭 Usage](#usage)
 - [🔑 Passwords & stdin](#passwords-stdin)
 - [🗜️ Compression & directories](#compression-directories)
+- [🌊 Streaming & large files](#streaming)
 - [📜 Container format](#container-format)
 - [🌌 Post-quantum container (version 7)](#post-quantum-container-v7)
 - [🛡️ Security notes](#security-notes)
@@ -123,7 +124,7 @@ benc -t notes.pdf                         # force ASCII text container
 benc -n notes.pdf.bcb                    # restore the stored file name on decrypt
 ```
 
-**Post-quantum (container format version 7, tool version 2.0.1):**
+**Post-quantum (container format version 7, tool version 2.1.0):**
 
 ```console
 $ benc --keygen --output kem                     # generate an ML-KEM-768 key pair (kem.pub / kem.priv)
@@ -191,6 +192,8 @@ or decrypts accordingly.
 | `--key FILE` | post-quantum private key file (decrypt) |
 | `--hybrid` | derive the file key via HKDF from password master + KEM shared secret |
 | `--keygen` | generate an ML-KEM key pair; `--keygen=512|768|1024` selects the parameter set (default ML-KEM-768) |
+| `--stream` | use the segmented v8 streaming container with bounded memory (large files; `-` for stdin/stdout) |
+| `--chunk N` | streaming chunk size in bytes (4096..16777216, default 1 MiB) |
 
 ---
 
@@ -245,6 +248,62 @@ shows them **without the password**.
 
 ---
 
+<a id="streaming"></a>
+## 🌊 Streaming & large files
+
+For large inputs and pipes, `--stream` uses the **version 8 segmented
+container**, which processes the payload in fixed-size chunks with bounded
+memory (no full-file buffering):
+
+```console
+benc encrypt --stream -p pw big.iso big.v8      # bounded memory
+benc decrypt -p pw big.v8 big.iso                 # auto-detected
+benc encrypt --stream -p pw - - < big.iso > big.v8   # stdin -> stdout
+benc decrypt --stream -p pw big.v8 - > big.iso       # stream to stdout
+benc encrypt --stream --chunk 65536 --kem k.pub big.iso big.v8
+```
+
+- Every chunk is authenticated (HMAC-SHA256, chained) **before** its plaintext
+  is written; the header (salt, nonce, mode, KEM material, compression) is
+  bound in. Truncation, reordering, duplication and modification are detected.
+- File decryption writes to a temporary file and only renames it into place
+  after the end record verifies, so a failed or cancelled run never leaves a
+  partial output file.
+- Streaming to stdout (`-`) emits each verified chunk immediately; a failure
+  after some chunks were written is reported on stderr with a non-zero exit.
+- Compression (none/lzma2/zstd), password, ML-KEM and hybrid modes are all
+  supported per chunk. The v8 container is binary; `--textout` is not
+  applicable to `--stream`.
+- `benc info` understands v8 containers.
+
+The library exposes the same capability:
+
+```c
+#include <benc/benc_stream.h>
+
+benc_stream_opts so;
+benc_encrypt_opts eo;
+benc_stream_opts_init(&so);
+benc_encrypt_opts_init(&eo);
+eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+so.encrypt = &eo; so.chunk_size = 1u << 20;
+
+/* path-to-path (bounded memory) */
+benc_encrypt_file("in.bin", "out.v8", 1, &so);
+benc_decrypt_file("out.v8", "in.bin", 1, &sd);
+
+/* or callback-based streams */
+benc_encrypt_stream(read_cb, rd_user, write_cb, wr_user, &so);
+benc_decrypt_stream(read_cb, rd_user, write_cb, wr_user, &sd);
+```
+
+Callback contract: read callback fills `buf[0..cap)` and sets `*got` (0 = EOF);
+write callback writes `len` bytes and sets `*sent` (short writes are retried by
+the library). Both return 0 on success, negative on I/O error. Optional
+`progress`/`cancel` callbacks return 0 to continue / non-zero to cancel
+(`BENC_E_CANCELLED`). Peak memory is a small multiple of `chunk_size`
+(measured ~5 MB RSS for a 200 MB file at the default 1 MiB chunk).
+
 <a id="container-format"></a>
 ## 📜 Container format
 
@@ -287,7 +346,7 @@ Size: <bytes or ->
   KMAC256) and are rejected by `parse_header` with an *unsupported key
   derivation function* error.
 - 📦 **Version 7** is the current container format written by tool version
-  **2.0.1**: it extends the version 4 field order with the post-quantum fields
+  **2.1.0**: it extends the version 4 field order with the post-quantum fields
   `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext` (FIPS 203 ML-KEM).
 - 🗄️ **Version 5 and 6** (previous Kyber-era format) are still readable for
   **password** containers; a legacy `ml-kem-768` KEM identifier is rejected.
@@ -327,7 +386,7 @@ codec, level or input kind invalidates the tag just like changing the salt.
 <a id="post-quantum-container-v7"></a>
 ## 🌌 Post-quantum container (version 7)
 
-Version **7** — written by BENC 2.0.1 — extends the canonical header with four
+Version **7** — written by BENC 2.1.0 — extends the canonical header with four
 FIPS 203 ML-KEM fields:
 
 ```text
@@ -355,7 +414,7 @@ line options are `--kem`, `--key`, `--hybrid` and `--keygen`.
 >
 > ⚠️ Legacy Kyber round-3 KEM containers (the `ml-kem-768` identifier in old
 > v5/v6 containers) are **not** supported and are rejected explicitly.
-> Password-only v5/v6 containers remain readable. BENC 2.0.1 uses FIPS 203
+> Password-only v5/v6 containers remain readable. BENC 2.1.0 uses FIPS 203
 > ML-KEM with container format **v7**.
 >
 > A KEM is not a digital signature and provides no sender identity.
@@ -505,6 +564,7 @@ cmake --build examples/build
 ./examples/build/basic_c_example
 ./examples/build/basic_cpp_example
 ./examples/build/mlkem_example       # FIPS 203 ML-KEM-768 PQ round trip
+./examples/build/stream_example e in.bin out.v8   # streaming (bounded memory)
 ```
 
 ### Notes for C++ users
@@ -529,7 +589,8 @@ cmake --build examples/build
 ## 📚 libbenc API Reference
 
 All functions are declared in the public headers under `include/benc/`:
-`benc.h` (core / memory API), `benc_mlkem.h` (FIPS 203 ML-KEM),
+`benc.h` (core / memory API), `benc_stream.h` (streaming/file API),
+`benc_mlkem.h` (FIPS 203 ML-KEM),
 `benc_codecs.h` (compression), `benc_tar.h` (tar helpers),
 `benc_crypto.h` (primitives), `benc_version.h` and `benc_export.h`.  Everything is C99, `extern "C"`-safe,
 and operates on explicit inputs/outputs with no hidden global state.
@@ -694,6 +755,30 @@ benc_status benc_decompress(void *ctx, int codec,
 benc_status benc_container_info(const uint8_t *in, size_t in_len, benc_info *info);
 benc_status benc_container_verify(const uint8_t *in, size_t in_len,
     const benc_decrypt_opts *opts);   /* authenticate only, write nothing */
+```
+
+### Streaming & file API (`<benc/benc_stream.h>`)
+
+```c
+typedef int (*benc_stream_read_fn)(void *user, uint8_t *buf, size_t cap, size_t *got);
+typedef int (*benc_stream_write_fn)(void *user, const uint8_t *buf, size_t len, size_t *sent);
+typedef int (*benc_stream_progress_fn)(void *user, uint64_t done, uint64_t total);
+typedef int (*benc_stream_cancel_fn)(void *user);
+
+typedef struct benc_stream_opts {
+    uint32_t struct_size, flags;
+    const benc_encrypt_opts *encrypt;
+    const benc_decrypt_opts *decrypt;
+    uint64_t chunk_size;        /* 0 = 1 MiB */
+    benc_stream_progress_fn progress; void *progress_user;
+    benc_stream_cancel_fn cancel; void *cancel_user;
+} benc_stream_opts;
+
+void benc_stream_opts_init(benc_stream_opts *o);
+benc_status benc_encrypt_stream(benc_stream_read_fn, void*, benc_stream_write_fn, void*, const benc_stream_opts*);
+benc_status benc_decrypt_stream(benc_stream_read_fn, void*, benc_stream_write_fn, void*, const benc_stream_opts*);
+benc_status benc_encrypt_file(const char *in, const char *out, int force, const benc_stream_opts*);
+benc_status benc_decrypt_file(const char *in, const char *out, int force, const benc_stream_opts*);
 ```
 
 ### ML-KEM (FIPS 203, `<benc/benc_mlkem.h>`)
