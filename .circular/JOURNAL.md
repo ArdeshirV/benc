@@ -318,3 +318,11 @@ No new defects found; no code changes required this cycle.
 - README/README.fa: Windows directory archive now supported (symlinks not
   archived on Windows).
 - Version 2.1.5.
+
+
+## 2026-12-23 — v2.1.6 release
+
+- Fixed Windows ARM/ARM64 build (<time.h> include in benc_tar.c); all 21 targets
+  built (previous v2.1.5 upload had 19 zips; corrected in v2.1.5 assets and
+  superseded by v2.1.6).
+- Wine 10 CLI suite 155/155; native 155/155; release checksums verified.
