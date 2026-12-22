@@ -58,6 +58,16 @@
 #include "benc/benc_crypto.h"
 #include "benc/benc_version.h"
 
+#if BENC_WINDOWS
+#  include <io.h>
+#  include <fcntl.h>
+static void binmode_stdin(void)  { _setmode(_fileno(stdin), _O_BINARY); }
+static void binmode_stdout(void) { _setmode(_fileno(stdout), _O_BINARY); }
+#else
+static void binmode_stdin(void)  { }
+static void binmode_stdout(void) { }
+#endif
+
 /* ------------------------------------------------------------------ */
 /* constants                                                           */
 /* ------------------------------------------------------------------ */
@@ -2572,7 +2582,11 @@ static int stage_payload(const char *in_path, const char *out_path,
             remove(staged[0]);
             free(staged[0]);
             staged[0] = NULL;
+#if BENC_POSIX
             failc(RC_CODEC, "cannot pack directory '%s'", in_path);
+#else
+            failc(RC_CODEC, "directory archives are not supported on this platform ('%s')", in_path);
+#endif
             return -1;
         }
         progress_finish(&pg);
@@ -3883,7 +3897,7 @@ static int cmd_info(const char *path)
             printf("KEM:             %s\n", benc_mlkem_name(h.kem_param_set));
             if (benc_mlkem_fingerprint(h.kem_pub_key, h.kem_pub_key_len, fp) == BENC_OK)
                 printf("KEM pubkey fp:   %s\n", fp);
-            printf("KEM ciphertext:  %zu bytes\n", h.kem_ct_len);
+            printf("KEM ciphertext:  %lu bytes\n", (unsigned long)h.kem_ct_len);
         } else {
             printf("KEM:             none\n");
         }
@@ -4620,6 +4634,7 @@ static int cmd_encrypt_stream(const char *in_path, const char *out_path, const o
     if (rc) goto done;
 
     if (stdin_in) {
+        binmode_stdin();
         in = stdin;
         rio.fp = in; rio.is_stdin = 1;
     } else {
@@ -4628,6 +4643,7 @@ static int cmd_encrypt_stream(const char *in_path, const char *out_path, const o
         rio.fp = in;
     }
     if (stdout_out) {
+        binmode_stdout();
         out = stdout;
         wio.fp = out;
     } else {
@@ -4717,6 +4733,7 @@ static int cmd_decrypt_stream(const char *in_path, const char *out_path, const o
     }
 
     if (stdin_in) {
+        binmode_stdin();
         in = stdin;
         rio.fp = in;
     } else {
@@ -4725,6 +4742,7 @@ static int cmd_decrypt_stream(const char *in_path, const char *out_path, const o
         rio.fp = in;
     }
     if (stdout_out) {
+        binmode_stdout();
         out = stdout;
         wio.fp = out;
     } else {

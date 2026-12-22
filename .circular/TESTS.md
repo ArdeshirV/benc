@@ -213,3 +213,14 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 
 - tests/fuzz_parser.c: 20000 iterations ASan/UBSan/leaks clean; no crash,
   no false decryption success.
+
+
+## Wine 10 Windows runtime verification (2026-12-22/23)
+
+- `wine build/windows-amd64/benc.exe --version` -> `benc 2.1.3` OK
+- v7 encrypt/decrypt roundtrip OK; v8 streaming encrypt/decrypt roundtrip OK
+- Full CLI suite under wine: 148/155; 4 directory tests (POSIX tar stub) and
+  2 stdin tests (wine piped-stdin truncation at ~3.4 KB) fail for platform
+  reasons, not benc defects.
+- Fixed: CRT binary mode for stdin/stdout on Windows; dir error message; two
+  Windows build warnings.

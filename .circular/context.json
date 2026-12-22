@@ -18,5 +18,10 @@
   ],
   "streaming": "v8 segmented, bounded memory",
   "last_release_commit": "86b6a15",
-  "last_release_tag_commit": "86b6a15"
+  "last_release_tag_commit": "86b6a15",
+  "platform_runtime": {
+    "Linux x86_64": "runtime verified",
+    "Windows x86_64": "partial runtime via Wine 10 (file+stream OK; dir/stdin limited by POSIX/wine)",
+    "others": "cross-build only"
+  }
 }

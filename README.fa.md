@@ -828,6 +828,15 @@ cmake --install build-cmake --prefix /usr/local
 
 ---
 
+### محدودیت‌های پلتفرم
+
+- **رمزگذاری پوشه/آرشیو** به APIهای POSIX (`opendir`/`lstat`) نیاز دارد؛ روی
+  Linux، macOS، FreeBSD و Termux/Android در دسترس است. روی Windows مسیر پوشه
+  با کد خروج ۱۰ رد می‌شود. کاربران Windows می‌توانند پوشه را با tar/zip خارجی
+  بسته‌بندی و فایل حاصل را رمزگذاری کنند.
+- **stdin/stdout باینری** (`-`) روی Windows حالت CRT را به `_O_BINARY` تغییر
+  می‌دهد تا بایت‌ها با CRLF جابه‌جا نشوند.
+
 <a id="files"></a>
 ## 🗂️ فایل‌ها
 

@@ -942,6 +942,20 @@ The CMake package exports `benc::benc` (static by default; set
 
 ---
 
+
+### Platform-specific limitations
+
+- **Directory/archive encryption** requires POSIX directory APIs (`opendir`/
+  `lstat`).  It is available on Linux, macOS, FreeBSD and Termux/Android; on
+  Windows the directory path is rejected with exit code 10
+  (`directory archives are not supported on this platform`).  Windows users
+  can tar/zip the directory externally and encrypt the resulting file.
+- **Binary stdin/stdout** (`-`) on Windows switches the CRT to `_O_BINARY`, so
+  byte pipes are not CRLF-translated.
+- Wine 10 runtime testing: v7 and v8 file round-trips and `--version` work;
+  directory tests are skipped (POSIX-only) and `wine` truncates piped stdin to
+  ~3.4 KB, which affects only the stdin tests, not `benc`.
+
 <a id="files"></a>
 ## 🗂️ Files
 

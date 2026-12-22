@@ -280,3 +280,21 @@ No new defects found; no code changes required this cycle.
   and random inputs; exercises benc_container_info, benc_decrypt,
   benc_decrypt_stream; asserts decrypt never succeeds on garbage).
 - Runs 20000 iterations clean under ASan/UBSan/leaks; wired into CI sanitizers job.
+
+
+## 2026-12-22/23 — Windows runtime verification via Wine 10
+
+- Wine 10 available: `benc.exe --version` OK; v7 file round-trip OK; v8 stream
+  file round-trip OK. Full CLI suite under wine: 148/155 (6 fail: 4 directory
+  tests (POSIX-only tar stub returns -1), 2 stdin tests (wine truncates piped
+  stdin to ~3.4 KB; confirmed with standalone Win32 test: fread of 50 KB via
+  wine stdin gives 3404 bytes)).
+- Fixed Windows bug: binary stdin/stdout in streaming CLI now sets CRT
+  `_O_BINARY` (`_setmode(_fileno(stdin/stdout), _O_BINARY)`) so bytes are not
+  CRLF-translated.
+- Windows directory-encrypt error now says "directory archives are not supported
+  on this platform"; documented README/README.fa platform limitations.
+- Fixed Windows build warnings: `%zu` -> `%lu` for KEM ciphertext size;
+  `benc_copy_file` forward declaration now `#if BENC_POSIX`.
+- Native: CLI 155/155. Windows cross-build: clean (remaining pedantic warnings
+  in pre-existing code unchanged).
