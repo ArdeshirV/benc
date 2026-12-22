@@ -1,19 +1,26 @@
 # NEXT AGENT — BENC continuation
 
-## Current state (v2.0.0)
-- Branch main; HEAD 22f0081 (pushed); annotated tag v2.0.0 (pushed).
-- GitHub release v2.0.0 published: 21 zips + SHA256SUMS (22 assets).
-- Version 2.0.0 (breaking). Container format v7 only.
+## Current state (v2.1.2)
+- Branch main; HEAD c27d5f0; remote main = c27d5f0; working tree clean.
+- Annotated tag v2.1.2 → c27d5f0, pushed.
+- GitHub release v2.1.2 published: 21 zips + SHA256SUMS (22 assets), checksum verified.
+- Version 2.1.2. Container formats: v7 (memory API), v8 (streaming API).
+- Tests: CLI 155/155, API 86/86, API symbol snapshot 63/63, ASan/UBSan clean,
+  CTest 2/2, CI (Linux + sanitizers) updated.
+- Cross-builds: 21 targets compiled; runtime verified Linux x86_64 only.
 
 ## Completed
-- FIPS 203 ML-KEM via vendored mlkem-native v2.1.0 (ML-KEM-512/768/1024).
-- Public API benc_mlkem.h; PQ/hybrid in memory API; legacy Kyber removed.
-- v5/v6 containers rejected; v7 canonical header KEM field ML-KEM-*.
-- Tests: CLI 136/136, API 75/75, FIPS 203 KATs, ASan/UBSan clean.
-- Cross-builds: all 21 targets built (compile-verified only).
+- v2.0.0: FIPS 203 ML-KEM (mlkem-native v2.1.0), ML-KEM API, v7 format,
+  removed legacy Kyber.
+- v2.1.0: streaming/file API (benc_stream.h/.c), v8 segmented container,
+  CLI --stream/--chunk, stdin/stdout, atomic temp+rename.
+- v2.1.1: memory API returns BENC_E_UNSUPPORTED for v8; .v8 default output.
+- v2.1.2: --textout/-t rejected with --stream on encrypt+decrypt; streaming
+  temp files O_EXCL 0600 + atomic POSIX rename; api_symbols.txt; CI fixes
+  (added benc_stream.c to sanitizers, symbols, examples, ASan CLI stream).
 
-## Next
-1. Migration of dependent apps (Securitor etc.) — out of this repo; see
-   docs/MIGRATION.md.
-2. Optional: formal FIPS 203 validation (not done; only KAT-tested).
-3. Optional: more native runtime testing on Windows/macOS hosts.
+## Next (optional / external)
+1. Dependent app migration (Securitor etc.) — outside this repo; docs/MIGRATION.md.
+2. Runtime verification on Windows/macOS/ARM/Android — needs runners/hardware.
+3. Formal FIPS 203 validation — not pursued; KAT-tested only.
+4. Optional: codify a small fuzz harness for v7/v8 parsers (bounded).
