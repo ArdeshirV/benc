@@ -232,3 +232,10 @@ No new defects found; no code changes required this cycle.
 - Tests: CLI 152 (16 streaming), API 84 (7 streaming checks), ASan/UBSan clean.
 - Measured 200MB round-trip peak RSS ~4.6MB/4.9MB.
 - Version 2.1.0; docs/release notes/examples updated.
+
+
+## 2026-12-22 — v2.1.1
+
+- Memory API returns BENC_E_UNSUPPORTED for v8 containers (was FORMAT); tests added.
+- Default decrypt output strips .v8 extension.
+- CLI 153, API 86; docs updated; release v2.1.1 published (21 zips + SHA256SUMS).
