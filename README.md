@@ -124,7 +124,7 @@ benc -t notes.pdf                         # force ASCII text container
 benc -n notes.pdf.bcb                    # restore the stored file name on decrypt
 ```
 
-**Post-quantum (container format version 7, tool version 2.1.2):**
+**Post-quantum (container format version 7, tool version 2.1.3):**
 
 ```console
 $ benc --keygen --output kem                     # generate an ML-KEM-768 key pair (kem.pub / kem.priv)
@@ -353,7 +353,7 @@ Size: <bytes or ->
   KMAC256) and are rejected by `parse_header` with an *unsupported key
   derivation function* error.
 - 📦 **Version 7** is the current container format written by tool version
-  **2.1.2**: it extends the version 4 field order with the post-quantum fields
+  **2.1.3**: it extends the version 4 field order with the post-quantum fields
   `Mode`, `KEM`, `KEM-Public-Key` and `KEM-Ciphertext` (FIPS 203 ML-KEM).
 - 🗄️ **Version 5 and 6** (previous Kyber-era format) are still readable for
   **password** containers; a legacy `ml-kem-768` KEM identifier is rejected.
@@ -393,7 +393,7 @@ codec, level or input kind invalidates the tag just like changing the salt.
 <a id="post-quantum-container-v7"></a>
 ## 🌌 Post-quantum container (version 7)
 
-Version **7** — written by BENC 2.1.2 — extends the canonical header with four
+Version **7** — written by BENC 2.1.3 — extends the canonical header with four
 FIPS 203 ML-KEM fields:
 
 ```text
@@ -421,7 +421,7 @@ line options are `--kem`, `--key`, `--hybrid` and `--keygen`.
 >
 > ⚠️ Legacy Kyber round-3 KEM containers (the `ml-kem-768` identifier in old
 > v5/v6 containers) are **not** supported and are rejected explicitly.
-> Password-only v5/v6 containers remain readable. BENC 2.1.2 uses FIPS 203
+> Password-only v5/v6 containers remain readable. BENC 2.1.3 uses FIPS 203
 > ML-KEM with container format **v7**.
 >
 > A KEM is not a digital signature and provides no sender identity.
