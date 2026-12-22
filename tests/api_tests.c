@@ -750,6 +750,32 @@ static void test_mlkem_kat(void)
           benc_mlkem_check_public_key(BENC_MLKEM_768, pk, 1184) != BENC_OK);
 }
 
+/* A legacy ml-kem-768 KEM identifier must be rejected as UNSUPPORTED (not FORMAT). */
+static void test_legacy_kem_rejected(void)
+{
+    static const char t[] =
+        "-----BEGIN BENC FILE-----\n"
+        "Version: 7\nKDF: PBKDF2-HMAC-SHA256\nIterations: 1000\n"
+        "Cipher: ChaCha20\nMAC: HMAC-SHA256\nCompression: none\n"
+        "Compression-Level: 0\nCompression-Threads: 0\nInput: file\n"
+        "Mode: pq\nKEM: ml-kem-768\nKEM-Public-Key: \nKEM-Ciphertext: \n"
+        "Salt: AAECAwQFBgcICQoLDA0ODw==\nNonce: CAkKCwwNDg8=\nName: \nSize: 0\n"
+        "-----BEGIN BENC DATA-----\nAAAA\n-----END BENC DATA-----\n"
+        "-----END BENC FILE-----\n";
+    benc_info info;
+    benc_decrypt_opts dop;
+    benc_buf out = BENC_BUF_INIT;
+
+    CHECK("legacy ml-kem-768 rejected as UNSUPPORTED (info)",
+          benc_container_info((const uint8_t *)t, strlen(t), &info) == BENC_E_UNSUPPORTED);
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+    CHECK("legacy ml-kem-768 rejected as UNSUPPORTED (decrypt)",
+          benc_decrypt((const uint8_t *)t, strlen(t), &dop, &out, NULL) == BENC_E_UNSUPPORTED &&
+          out.data == NULL);
+    benc_buf_free(&out);
+}
+
 static void test_mlkem_api_pq_hybrid(void)
 {
     static const int pss[3] = { 512, 768, 1024 };
@@ -853,6 +879,7 @@ int main(void)
     test_v5_container_compat();
     test_null_zero_input();
     test_mlkem_kat();
+    test_legacy_kem_rejected();
     test_mlkem_api_pq_hybrid();
 
     printf("\n%d tests, %d failed\n", tests_run, tests_failed);

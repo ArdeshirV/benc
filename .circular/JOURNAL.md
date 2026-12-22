@@ -206,3 +206,14 @@ No new defects found; no code changes required this cycle.
 - Added examples/mlkem_example.c (FIPS 203 ML-KEM-768 PQ round-trip) and switched
   examples/CMakeLists.txt to find_package(benc 2.0) / benc::benc; all three
   examples build and run against the installed package.
+
+
+## 2026-12-22 — API error-code consistency fixes
+
+- Legacy `ml-kem-768` containers: API returned BENC_E_FORMAT (-6) while CLI and
+  docs use UNSUPPORTED. Now returns BENC_E_UNSUPPORTED (-7) via parser -2
+  propagation (text + binary, info + decrypt). Regression test added.
+- ML-KEM adapter error mapping corrected: mlkem-native MLK_ERR_RNG_FAIL (-3) ->
+  BENC_E_RANDOM, MLK_ERR_OUT_OF_MEMORY (-2) -> BENC_E_NOMEM, INVALID_PK/SK
+  (-4/-5) -> BENC_E_FORMAT, else BENC_E_INTERNAL (was swapping -2/-1).
+- Tests: CLI 136, API 78 (2 new legacy-KEM checks), ASan/UBSan clean.

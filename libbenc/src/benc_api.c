@@ -675,6 +675,7 @@ static int parse_text_header(const uint8_t *data, size_t len,
 {
     size_t pos = 0, line_start;
     unsigned seen = 0;
+    int legacy_kem = 0;
     sbuf sb = {0};
     char *name_b64 = NULL;
     size_t name_b64_len = 0;
@@ -796,6 +797,7 @@ static int parse_text_header(const uint8_t *data, size_t len,
                 if (tok_eq(val, "ML-KEM-512")) h->kem_param_set = BENC_MLKEM_512;
                 else if (tok_eq(val, "ML-KEM-768")) h->kem_param_set = BENC_MLKEM_768;
                 else if (tok_eq(val, "ML-KEM-1024")) h->kem_param_set = BENC_MLKEM_1024;
+                else if (tok_eq(val, "ml-kem-768")) { legacy_kem = 1; free(line); goto fail; }
                 else { free(line); goto fail; }
             }
         } else if (tok_eq(key, "KEM-Public-Key")) {
@@ -875,7 +877,7 @@ static int parse_text_header(const uint8_t *data, size_t len,
 
 fail:
     free(sb.p);
-    return -1;
+    return legacy_kem ? -2 : -1;
 }
 
 static int parse_bin_header(const uint8_t *data, size_t len,
@@ -906,10 +908,13 @@ static int parse_bin_header(const uint8_t *data, size_t len,
         free(dec);
         return -1;
     }
-    if (parse_canonical((const char *)dec, (size_t)dn, h) != 0 ||
-        (h->version != BENC_FMT_V6 && h->version != BENC_FMT_V7)) {
-        free(dec);
-        return -1;
+    {
+        int prc = parse_canonical((const char *)dec, (size_t)dn, h);
+        if (prc != 0 ||
+            (h->version != BENC_FMT_V6 && h->version != BENC_FMT_V7)) {
+            free(dec);
+            return prc == -2 ? -2 : -1;
+        }
     }
     /* canonical header text must be exactly what the container carries */
     if (api_header_canonical(h, &sb) != 0) {
@@ -1377,16 +1382,20 @@ static benc_status api_decrypt_mem(const uint8_t *input, size_t input_len,
 
     /* detect container kind */
     if (input_len >= 4 && memcmp(input, "BENC", 4) == 0) {
+        int prc;
         is_text = 0;
-        if (parse_bin_header(input, input_len, &h, &body_off,
-                             &canon, &canon_len) != 0)
-            return BENC_E_FORMAT;
+        prc = parse_bin_header(input, input_len, &h, &body_off,
+                               &canon, &canon_len);
+        if (prc != 0)
+            return prc == -2 ? BENC_E_UNSUPPORTED : BENC_E_FORMAT;
     } else if (input_len >= strlen(BENC_BEGIN_FILE) &&
                memcmp(input, BENC_BEGIN_FILE, strlen(BENC_BEGIN_FILE)) == 0) {
+        int prc;
         is_text = 1;
-        if (parse_text_header(input, input_len, &h, &body_off,
-                              &canon, &canon_len) != 0)
-            return BENC_E_FORMAT;
+        prc = parse_text_header(input, input_len, &h, &body_off,
+                                &canon, &canon_len);
+        if (prc != 0)
+            return prc == -2 ? BENC_E_UNSUPPORTED : BENC_E_FORMAT;
     } else {
         return BENC_E_FORMAT;
     }
@@ -1794,14 +1803,18 @@ BENC_API benc_status benc_container_info(const uint8_t *data, size_t len, benc_i
     if (!data || !info)
         return BENC_E_INVALID_ARG;
     if (len >= 4 && memcmp(data, "BENC", 4) == 0) {
+        int prc;
         is_text = 0;
-        if (parse_bin_header(data, len, &h, &body_off, &canon, &canon_len) != 0)
-            return BENC_E_FORMAT;
+        prc = parse_bin_header(data, len, &h, &body_off, &canon, &canon_len);
+        if (prc != 0)
+            return prc == -2 ? BENC_E_UNSUPPORTED : BENC_E_FORMAT;
     } else if (len >= strlen(BENC_BEGIN_FILE) &&
                memcmp(data, BENC_BEGIN_FILE, strlen(BENC_BEGIN_FILE)) == 0) {
+        int prc;
         is_text = 1;
-        if (parse_text_header(data, len, &h, &body_off, &canon, &canon_len) != 0)
-            return BENC_E_FORMAT;
+        prc = parse_text_header(data, len, &h, &body_off, &canon, &canon_len);
+        if (prc != 0)
+            return prc == -2 ? BENC_E_UNSUPPORTED : BENC_E_FORMAT;
     } else {
         return BENC_E_FORMAT;
     }

@@ -15,6 +15,20 @@
 
 #include <string.h>
 
+/* Map mlkem-native return codes (MLK_ERR_*) to BENC status codes.
+ * MLK_ERR_FAIL -1, OOM -2, RNG_FAIL -3, INVALID_PK -4, INVALID_SK -5, PCT -6 */
+static int mlk_err_map(int rc)
+{
+    switch (rc) {
+        case 0:  return BENC_OK;
+        case -3: return BENC_E_RANDOM;
+        case -2: return BENC_E_NOMEM;
+        case -4:
+        case -5: return BENC_E_FORMAT;
+        default: return BENC_E_INTERNAL;
+    }
+}
+
 /* Declarations for the three namespaced instances from benc_mlkem_all.c. */
 #define BENC_MLKEM_DECLARE(level, pk_len, sk_len, ct_len)                     \
     extern int benc_mlkem##level##_keypair(uint8_t pk[pk_len],                \
@@ -131,7 +145,7 @@ int benc_mlkem_keygen(benc_mlkem_param_set ps,
     if (rc != 0) {
         benc_wipe(pk, pkl);
         benc_wipe(sk, skl);
-        return rc == -2 ? BENC_E_RANDOM : BENC_E_INTERNAL;
+        return mlk_err_map(rc);
     }
     *pk_len = pkl;
     *sk_len = skl;
@@ -163,7 +177,7 @@ int benc_mlkem_encapsulate(benc_mlkem_param_set ps,
     if (rc != 0) {
         benc_wipe(ct, ctl);
         benc_wipe(ss, BENC_MLKEM_SHARED_SECRET_LEN);
-        return rc == -1 ? BENC_E_FORMAT : BENC_E_INTERNAL;
+        return mlk_err_map(rc);
     }
     *ct_len = ctl;
     *ss_len = BENC_MLKEM_SHARED_SECRET_LEN;
@@ -194,7 +208,7 @@ int benc_mlkem_decapsulate(benc_mlkem_param_set ps,
     }
     if (rc != 0) {
         benc_wipe(ss, BENC_MLKEM_SHARED_SECRET_LEN);
-        return BENC_E_INTERNAL;
+        return mlk_err_map(rc);
     }
     *ss_len = BENC_MLKEM_SHARED_SECRET_LEN;
     return BENC_OK;
