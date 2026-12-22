@@ -1,4 +1,4 @@
-# 🔐 benc v2.0.0 — FIPS 203 ML-KEM Migration
+# 🔐 benc v2.0.1 — FIPS 203 ML-KEM (patch release)
 
 **Tiny, dependency-free file & directory encryption — one password, one file.**
 PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · **FIPS 203 ML-KEM**
@@ -10,6 +10,7 @@ PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · **FIPS 203 ML-KEM
 
 ## ✨ Highlights
 
+- **Patch release** fixing API error-code consistency and adding CI
 - **Genuine NIST FIPS 203 ML-KEM** — ML-KEM-512, ML-KEM-768, ML-KEM-1024
 - **Unified ML-KEM public API** (`<benc/benc_mlkem.h>`) with parameter-set selection
 - **PQ and hybrid modes in the memory API** (previously CLI-only)
@@ -52,6 +53,16 @@ salt = master) → PRK; HKDF-SHA256(ikm = PRK, info = `"benc v1.3 hybrid key v1"
 
 ## 🧩 Library & API
 
+### 2.0.1 fixes
+- API returns `BENC_E_UNSUPPORTED` (-7) for legacy `ml-kem-768` containers
+  (consistent with CLI exit code 7 and documentation).
+- Exercise adapter error mapping fixed: mlkem-native `MLK_ERR_RNG_FAIL` →
+  `BENC_E_RANDOM`, `OUT_OF_MEMORY` → `BENC_E_NOMEM`, `INVALID_PK/SK` →
+  `BENC_E_FORMAT`.
+- README/README.fa aligned with the implemented API; examples switched to
+  `find_package(benc 2.0)`; new `mlkem_example.c`.
+- CI workflow added (`.github/workflows/ci.yml`).
+
 - New `benc_mlkem.h`: `benc_mlkem_keygen`, `benc_mlkem_encapsulate`,
   `benc_mlkem_decapsulate`, `benc_mlkem_check_public_key`,
   `benc_mlkem_check_secret_key`, `benc_mlkem_name`, size helpers,
@@ -85,7 +96,7 @@ fingerprint and ciphertext size.
 |-------|--------|
 | FIPS 203 ML-KEM KATs (512/768/1024) | ✅ pass |
 | CLI suite (`tests/run_tests.sh`) | ✅ 136/136 pass |
-| Library/API suite (CTest `benc_api`) | ✅ 75/75 pass |
+| Library/API suite (CTest `benc_api`) | ✅ 78/78 pass |
 | ASan + UBSan + leak detection | ✅ clean (API suite) |
 | CLI ↔ API interop (PQ + hybrid, both ways) | ✅ verified |
 | External C/C++ consumers (`find_package`) | ✅ pass |
