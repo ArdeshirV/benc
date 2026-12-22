@@ -224,3 +224,9 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
   reasons, not benc defects.
 - Fixed: CRT binary mode for stdin/stdout on Windows; dir error message; two
   Windows build warnings.
+
+
+## Windows directory archives (2026-12-23)
+
+- Wine 10 full CLI suite: 155/155 (directory pack/unpack, spaces/quote names).
+- Native Linux x86_64: 155/155; API 87/87; ASan/UBSan clean.

@@ -6,6 +6,8 @@
 #    define _POSIX_C_SOURCE 200809L
 #  endif
 #  define BC_TAR_POSIX 1
+#else
+#  define BC_TAR_POSIX 0
 #endif
 
 #include "benc/benc_tar.h"
@@ -14,13 +16,79 @@
 #include <string.h>
 #include <stdint.h>
 
-#if defined(BC_TAR_POSIX)
+#if BC_TAR_POSIX
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <dirent.h>
 #include <time.h>
 #include <errno.h>
 #include <unistd.h>
+
+/* directory iteration abstraction */
+typedef struct { DIR *d; } bc_dirh;
+static int bc_dir_open(const char *path, bc_dirh *h) { h->d = opendir(path); return h->d ? 0 : -1; }
+static const char *bc_dir_next(bc_dirh *h) { struct dirent *e = readdir(h->d); return e ? e->d_name : NULL; }
+static void bc_dir_close(bc_dirh *h) { if (h->d) closedir(h->d); }
+/* kind: 1=dir, 2=regular, 3=symlink, 0=other */
+static int bc_path_kind(const char *path, uint64_t *size)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) return -1;
+    if (size) *size = (uint64_t)st.st_size;
+    if (S_ISDIR(st.st_mode)) return 1;
+    if (S_ISREG(st.st_mode)) return 2;
+    if (S_ISLNK(st.st_mode)) return 3;
+    return 0;
+}
+static int bc_mkdir_one(const char *path) { return mkdir(path, 0777); }
+#else /* Windows / DOS */
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <direct.h>
+#include <sys/stat.h>
+#include <errno.h>
+typedef struct { HANDLE h; WIN32_FIND_DATAA fd; int first; } bc_dirh;
+static int bc_dir_open(const char *path, bc_dirh *h)
+{
+    char pat[4096];
+    if (snprintf(pat, sizeof pat, "%s\\*", path) >= (int)sizeof pat) return -1;
+    h->h = FindFirstFileA(pat, &h->fd);
+    h->first = 1;
+    if (h->h == INVALID_HANDLE_VALUE) return -1;
+    return 0;
+}
+static const char *bc_dir_next(bc_dirh *h)
+{
+    if (h->first) { h->first = 0; return h->fd.cFileName; }
+    if (!FindNextFileA(h->h, &h->fd)) return NULL;
+    return h->fd.cFileName;
+}
+static void bc_dir_close(bc_dirh *h) { if (h->h != INVALID_HANDLE_VALUE) FindClose(h->h); }
+static int bc_path_kind(const char *path, uint64_t *size)
+{
+    WIN32_FILE_ATTRIBUTE_DATA wf;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &wf)) return -1;
+    if (size) {
+        LARGE_INTEGER li;
+        li.LowPart = wf.nFileSizeLow; li.HighPart = (LONG)wf.nFileSizeHigh;
+        *size = (uint64_t)li.QuadPart;
+    }
+    if (wf.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return 1;
+    return 2;
+}
+static int bc_mkdir_one(const char *path) { return _mkdir(path); }
+#else /* DOS fallback: no directory support */
+typedef struct { int dummy; } bc_dirh;
+static int bc_dir_open(const char *path, bc_dirh *h) { (void)path; (void)h; return -1; }
+static const char *bc_dir_next(bc_dirh *h) { (void)h; return NULL; }
+static void bc_dir_close(bc_dirh *h) { (void)h; }
+static int bc_path_kind(const char *path, uint64_t *size) { (void)path; (void)size; return -1; }
+static int bc_mkdir_one(const char *path) { (void)path; return -1; }
+#endif
+#endif
 
 #define BC_TAR_BLOCK 512
 #define BC_TAR_NAME_MAX 1024
@@ -90,24 +158,24 @@ static int tar_add_file(const char *fsname, const char *arcname, FILE *out,
                         unsigned long long *done, unsigned long long total)
 {
     FILE *f = fopen(fsname, "rb");
-    struct stat st;
+    uint64_t fsize = 0;
     unsigned char buf[4096];
     size_t rem;
 
     if (!f)
         return -1;
-    if (fstat(fileno(f), &st) != 0) {
+    if (bc_path_kind(fsname, &fsize) != 2) {
         fclose(f);
         return -1;
     }
-    if (tar_header_write(out, arcname, (size_t)st.st_size, '0', NULL) != 0) {
+    if (tar_header_write(out, arcname, (size_t)fsize, '0', NULL) != 0) {
         fclose(f);
         return -1;
     }
     *done += 512;
     if (cb)
         cb(*done, total, cb_ctx);
-    rem = (size_t)st.st_size;
+    rem = (size_t)fsize;
     while (rem > 0) {
         size_t n = rem > sizeof buf ? sizeof buf : rem;
         if (fread(buf, 1, n, f) != n) {
@@ -125,8 +193,8 @@ static int tar_add_file(const char *fsname, const char *arcname, FILE *out,
     }
     fclose(f);
     {
-        size_t pad = (size_t)((512 - ((size_t)st.st_size % 512)) % 512);
-        if (tar_write_pad(out, (size_t)st.st_size) != 0)
+        size_t pad = (size_t)((512 - ((size_t)fsize % 512)) % 512);
+        if (tar_write_pad(out, (size_t)fsize) != 0)
             return -1;
         *done += pad;
         if (cb)
@@ -139,6 +207,7 @@ static int tar_add_symlink(const char *fsname, const char *arcname, FILE *out,
                            benc_tar_progress_fn cb, void *cb_ctx,
                            unsigned long long *done, unsigned long long total)
 {
+#if BC_TAR_POSIX
     char target[BC_TAR_NAME_MAX];
     ssize_t n = readlink(fsname, target, sizeof target - 1);
 
@@ -151,54 +220,57 @@ static int tar_add_symlink(const char *fsname, const char *arcname, FILE *out,
     if (cb)
         cb(*done, total, cb_ctx);
     return 0;
+#else
+    (void)fsname; (void)arcname; (void)out; (void)cb; (void)cb_ctx;
+    (void)done; (void)total;
+    return -1;
+#endif
 }
 
 static int tar_add_dir(const char *fsdir, const char *arcname, FILE *out,
                        benc_tar_progress_fn cb, void *cb_ctx,
                        unsigned long long *done, unsigned long long total)
 {
-    DIR *d = opendir(fsdir);
-    struct dirent *e;
+    bc_dirh dh;
+    const char *name;
     int rc = 0;
 
-    if (!d)
+    if (bc_dir_open(fsdir, &dh) != 0)
         return -1;
     if (tar_header_write(out, arcname, 0, '5', NULL) != 0) {
-        closedir(d);
+        bc_dir_close(&dh);
         return -1;
     }
     *done += 512;
     if (cb)
         cb(*done, total, cb_ctx);
-    while ((e = readdir(d)) != NULL) {
+    while ((name = bc_dir_next(&dh)) != NULL) {
         char child[4096];
         char childarc[BC_TAR_NAME_MAX];
-        struct stat st;
+        int kind;
 
-        if (tar_is_dot_entry(e->d_name))
+        if (tar_is_dot_entry(name))
             continue;
-        snprintf(child, sizeof child, "%s/%s", fsdir, e->d_name);
-        snprintf(childarc, sizeof childarc, "%s%s", arcname, e->d_name);
-        if (lstat(child, &st) != 0) {
+        snprintf(child, sizeof child, "%s/%s", fsdir, name);
+        snprintf(childarc, sizeof childarc, "%s%s", arcname, name);
+        kind = bc_path_kind(child, NULL);
+        if (kind < 0) {
             rc = -1;
             break;
         }
-        if (S_ISDIR(st.st_mode)) {
+        if (kind == 1) {
             char sub[BC_TAR_NAME_MAX + 2];
             snprintf(sub, sizeof sub, "%s/", childarc);
             rc = tar_add_dir(child, sub, out, cb, cb_ctx, done, total);
-        } else if (S_ISREG(st.st_mode)) {
+        } else if (kind == 2) {
             rc = tar_add_file(child, childarc, out, cb, cb_ctx, done, total);
-        } else if (S_ISLNK(st.st_mode)) {
+        } else if (kind == 3) {
             rc = tar_add_symlink(child, childarc, out, cb, cb_ctx, done, total);
-        } else {
-            /* FIFOs, sockets and device nodes have no tar representation here:
-             * skip them instead of aborting the whole archive. */
         }
         if (rc)
             break;
     }
-    closedir(d);
+    bc_dir_close(&dh);
     return rc;
 }
 
@@ -206,51 +278,44 @@ static int tar_add_dir(const char *fsdir, const char *arcname, FILE *out,
  * percentage while packing.  returns 0 on success. */
 static int tar_add_file_size(const char *fsname, unsigned long long *total)
 {
-    struct stat st;
+    uint64_t sz = 0;
 
-    if (stat(fsname, &st) != 0)
-        return -1;
-    if (!S_ISREG(st.st_mode))
+    if (bc_path_kind(fsname, &sz) != 2)
         return -1;
     *total += 512;
-    *total += (unsigned long long)st.st_size;
-    *total += (512 - ((unsigned long long)st.st_size % 512)) % 512;
+    *total += (unsigned long long)sz;
+    *total += (512 - ((unsigned long long)sz % 512)) % 512;
     return 0;
 }
 
 static int tar_add_dir_size(const char *fsdir, unsigned long long *total)
 {
-    DIR *d = opendir(fsdir);
-    struct dirent *e;
+    bc_dirh dh;
+    const char *name;
     int rc = 0;
 
-    if (!d)
+    if (bc_dir_open(fsdir, &dh) != 0)
         return -1;
     *total += 512;
-    while ((e = readdir(d)) != NULL) {
+    while ((name = bc_dir_next(&dh)) != NULL) {
         char child[4096];
-        struct stat st;
+        int kind;
 
-        if (tar_is_dot_entry(e->d_name))
+        if (tar_is_dot_entry(name))
             continue;
-        snprintf(child, sizeof child, "%s/%s", fsdir, e->d_name);
-        if (lstat(child, &st) != 0) {
-            rc = -1;
-            break;
-        }
-        if (S_ISDIR(st.st_mode))
+        snprintf(child, sizeof child, "%s/%s", fsdir, name);
+        kind = bc_path_kind(child, NULL);
+        if (kind < 0) { rc = -1; break; }
+        if (kind == 1)
             rc = tar_add_dir_size(child, total);
-        else if (S_ISREG(st.st_mode))
+        else if (kind == 2)
             rc = tar_add_file_size(child, total);
-        else if (S_ISLNK(st.st_mode))
+        else if (kind == 3)
             *total += 512;
-        else {
-            /* special file types are skipped by tar_add_dir too */
-        }
         if (rc)
             break;
     }
-    closedir(d);
+    bc_dir_close(&dh);
     return rc;
 }
 
@@ -318,17 +383,23 @@ static int benc_mkdir_p(const char *path)
     if (snprintf(tmp, sizeof tmp, "%s", path) >= (int)sizeof tmp)
         return -1;
     len = strlen(tmp);
-    while (len > 1 && tmp[len - 1] == '/')
+    while (len > 1 && (tmp[len - 1] == '/' || tmp[len - 1] == '\\'))
         tmp[--len] = '\0';
     for (p = tmp + 1; *p; p++) {
-        if (*p == '/') {
+        if (*p == '/' || *p == '\\') {
+            char save = *p;
             *p = '\0';
-            if (mkdir(tmp, 0777) != 0 && errno != EEXIST)
-                return -1;
-            *p = '/';
+            if (bc_mkdir_one(tmp) != 0) {
+#if BC_TAR_POSIX
+                if (errno != EEXIST) return -1;
+#else
+                if (errno != EEXIST) return -1;
+#endif
+            }
+            *p = save;
         }
     }
-    if (mkdir(tmp, 0777) != 0 && errno != EEXIST)
+    if (bc_mkdir_one(tmp) != 0 && errno != EEXIST)
         return -1;
     return 0;
 }
@@ -434,13 +505,13 @@ int benc_tar_extract(const char *src, const char *dest,
             /* reject any component that is ".." or empty */
             {
                 char tmp[BC_TAR_NAME_MAX];
-                char *tok, *saveptr = NULL;
+                char *tok;
                 snprintf(tmp, sizeof tmp, "%s", name);
-                tok = strtok_r(tmp, "/", &saveptr);
+                tok = strtok(tmp, "/\\");
                 while (tok) {
                     if (tok[0] == '\0' || (tok[0]=='.' && tok[1]=='.' && tok[2]=='\0'))
                         return -1;
-                    tok = strtok_r(NULL, "/", &saveptr);
+                    tok = strtok(NULL, "/\\");
                 }
             }
         }
@@ -499,25 +570,3 @@ int benc_tar_extract(const char *src, const char *dest,
     free(in);
     return 0;
 }
-#else
-int benc_tar_create(const char *dir, const char *name, const char *dst,
-                    benc_tar_progress_fn cb, void *cb_ctx)
-{
-    (void)dir;
-    (void)name;
-    (void)dst;
-    (void)cb;
-    (void)cb_ctx;
-    return -1;
-}
-
-int benc_tar_extract(const char *src, const char *dest,
-                     benc_tar_progress_fn cb, void *cb_ctx)
-{
-    (void)src;
-    (void)dest;
-    (void)cb;
-    (void)cb_ctx;
-    return -1;
-}
-#endif

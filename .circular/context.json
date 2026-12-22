@@ -1,6 +1,6 @@
 {
   "repository": "ArdeshirV/benc",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "branch": "main",
   "last_release_tag": "v2.1.4",
   "container_format": 7,
@@ -9,7 +9,7 @@
     "cli": 155,
     "api": 87
   },
-  "status": "v2.1.4 published (21 zips + SHA256SUMS, checksum verified)",
+  "status": "v2.1.5 release pending publish",
   "container_formats": [
     5,
     6,
@@ -20,8 +20,8 @@
   "last_release_commit": "86b6a15",
   "last_release_tag_commit": "86b6a15",
   "platform_runtime": {
-    "Linux x86_64": "runtime verified",
-    "Windows x86_64": "partial runtime via Wine 10 (file+stream OK; dir/stdin limited by POSIX/wine)",
+    "Linux x86_64": "runtime 155/155",
+    "Windows x86_64": "runtime 155/155 via Wine 10",
     "others": "cross-build only"
   }
 }

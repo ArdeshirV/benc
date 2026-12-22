@@ -1687,7 +1687,7 @@ static int stream_size(FILE *fp, uint64_t *size)
     return 0;
 }
 
-#if BENC_POSIX
+#if BENC_POSIX || BENC_WINDOWS
 static int copy_file(const char *from, const char *to)
 {
     FILE *in = fopen(from, "rb");
@@ -2431,6 +2431,46 @@ static int copy_tree(const char *src, const char *dst)
     }
     closedir(d);
     return 0;
+#elif BENC_WINDOWS
+    {
+        char pattern[4096];
+        char sp[4096], dp[4096];
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        DWORD a;
+
+        if (GetFileAttributesA(dst) == INVALID_FILE_ATTRIBUTES) {
+            if (!CreateDirectoryA(dst, NULL))
+                return -1;
+        } else {
+            a = GetFileAttributesA(dst);
+            if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+                return -1;
+        }
+        if (snprintf(pattern, sizeof pattern, "%s\\*", src) >= (int)sizeof pattern)
+            return -1;
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            return -1;
+        do {
+            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+                continue;
+            if (snprintf(sp, sizeof sp, "%s\\%s", src, fd.cFileName) >= (int)sizeof sp ||
+                snprintf(dp, sizeof dp, "%s\\%s", dst, fd.cFileName) >= (int)sizeof dp) {
+                FindClose(h);
+                return -1;
+            }
+            a = GetFileAttributesA(sp);
+            if (a == INVALID_FILE_ATTRIBUTES) { FindClose(h); return -1; }
+            if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                if (copy_tree(sp, dp) != 0) { FindClose(h); return -1; }
+            } else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (copy_file(sp, dp) != 0) { FindClose(h); return -1; }
+            }
+        } while (FindNextFileA(h, &fd) != 0);
+        FindClose(h);
+        return 0;
+    }
 #else
     (void)src; (void)dst;
     return -1;

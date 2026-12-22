@@ -305,3 +305,16 @@ No new defects found; no code changes required this cycle.
 - Version 2.1.4; all 21 targets built; 21 zips + SHA256SUMS; release published
   (draft=false, 22 assets); benc-linux-amd64.zip verified OK.
 - Windows binary verified under Wine 10 (`benc 2.1.4`).
+
+
+## 2026-12-23 — Windows directory archive support (v2.1.5)
+
+- benc_tar.c is now portable: POSIX (opendir/lstat/readlink/mkdir) and Windows
+  (FindFirstFileA/GetFileAttributesExA/_mkdir) shims; removed POSIX-only stub.
+- benc.c copy_file enabled on Windows; copy_tree implemented with Win32
+  enumeration for directory extraction.
+- Wine 10: full CLI suite 155/155 passes (v7/v8, directory archive round-trip);
+  one flaky run on ML-KEM binary keygen size (re-run passed; wine timing).
+- README/README.fa: Windows directory archive now supported (symlinks not
+  archived on Windows).
+- Version 2.1.5.
