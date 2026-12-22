@@ -36,6 +36,13 @@
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
+#if defined(__unix__) || defined(__APPLE__) || defined(__CYGWIN__)
+#  include <fcntl.h>
+#  include <unistd.h>
+#  define BENC_STREAM_POSIX 1
+#else
+#  define BENC_STREAM_POSIX 0
+#endif
 
 #define STREAM_VER        "8"
 #define STREAM_KDF        "PBKDF2-HMAC-SHA256"
@@ -972,8 +979,17 @@ static benc_status s_file_op(const char *in_path, const char *out_path,
 
     in = fopen(in_path, "rb");
     if (!in) { free(tmp); return BENC_E_INPUT; }
+#if BENC_STREAM_POSIX
+    {
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd < 0) { fclose(in); free(tmp); return BENC_E_OUTPUT; }
+        out = fdopen(fd, "wb");
+        if (!out) { close(fd); remove(tmp); fclose(in); free(tmp); return BENC_E_OUTPUT; }
+    }
+#else
     out = fopen(tmp, "wb");
     if (!out) { fclose(in); free(tmp); return BENC_E_OUTPUT; }
+#endif
     rctx.fp = in;
     wctx.fp = out;
     st = decrypt
@@ -985,11 +1001,17 @@ static benc_status s_file_op(const char *in_path, const char *out_path,
             st = BENC_E_OUTPUT;
         } else {
             out = NULL;
+#if BENC_STREAM_POSIX
+            /* rename() atomically replaces the destination on POSIX */
+            if (rename(tmp, out_path) != 0)
+                st = BENC_E_OUTPUT;
+#else
             if (rename(tmp, out_path) != 0) {
                 remove(out_path);
                 if (rename(tmp, out_path) != 0)
                     st = BENC_E_OUTPUT;
             }
+#endif
         }
     }
     if (out) fclose(out);

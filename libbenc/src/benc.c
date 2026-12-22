@@ -4695,6 +4695,10 @@ static int cmd_decrypt_stream(const char *in_path, const char *out_path, const o
     int direct = 0, need_pw = 0, inter = 0, pr;
     unsigned long t0 = benc_now_ms();
 
+    if (o->textout_explicit || (o->binout_explicit && !o->binout)) {
+        failc(RC_USAGE, "--stream writes a binary v8 container; --textout is not supported");
+        return RC_USAGE;
+    }
     if (!stdin_in) {
         int cr = check_output(in_path, out_path, o);
         if (cr) return g_exit ? g_exit : cr;

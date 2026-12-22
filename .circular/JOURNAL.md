@@ -245,3 +245,13 @@ No new defects found; no code changes required this cycle.
 - Fixed CLI: --textout with --stream now rejected (RC_USAGE 3) instead of silently ignored.
 - Verified stdin->file streaming, -n with stream, info v8 PQ shows Mode/KEM/Compression/Chunk.
 - Tests: CLI 154, API 86; ASan CLI streaming clean.
+
+
+## 2026-12-22 — v2.1.2 hardening
+
+- Reject --textout/-t with --stream in decrypt too (was only encrypt); CLI 155 tests.
+- Streaming temp files: O_EXCL + 0600 open + fdopen, atomic POSIX rename.
+- api_symbols.txt (63 public API functions from headers) + tests/check_symbols.sh.
+- CI: fixed sanitizer job (was missing benc_stream.c), added symbol snapshot,
+  installed examples build/run, ASan CLI streaming.
+- Version 2.1.2.
