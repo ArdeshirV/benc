@@ -1409,6 +1409,10 @@ static benc_status api_decrypt_mem(const uint8_t *input, size_t input_len,
     if (opts->env && (opts->env->alloc || opts->env->realloc || opts->env->free))
         return BENC_E_UNSUPPORTED;
 
+    /* v8 streaming containers are handled by the benc_stream API */
+    if (input_len >= 7 && memcmp(input, "benc|8|", 7) == 0)
+        return BENC_E_UNSUPPORTED;
+
     /* detect container kind */
     if (input_len >= 4 && memcmp(input, "BENC", 4) == 0) {
         int prc;
@@ -1831,6 +1835,8 @@ BENC_API benc_status benc_container_info(const uint8_t *data, size_t len, benc_i
 
     if (!data || !info)
         return BENC_E_INVALID_ARG;
+    if (len >= 7 && memcmp(data, "benc|8|", 7) == 0)
+        return BENC_E_UNSUPPORTED;
     if (len >= 4 && memcmp(data, "BENC", 4) == 0) {
         int prc;
         is_text = 0;

@@ -466,6 +466,14 @@ cmp -s "$STDIR/in.bin" "$STDIR/pq.out" && ok "PQ stream round-trip" || bad "PQ s
 "$BENC" encrypt --stream -q -f --hybrid --kem "$STDIR/k.pub" -p "$PW" "$STDIR/in.bin" "$STDIR/hy.v8" >/dev/null 2>&1
 "$BENC" decrypt --stream -q -f --hybrid --key "$STDIR/k.priv" -p "$PW" "$STDIR/hy.v8" "$STDIR/hy.out" >/dev/null 2>&1
 cmp -s "$STDIR/in.bin" "$STDIR/hy.out" && ok "hybrid stream round-trip" || bad "hybrid stream differs"
+# memory API rejects v8 (streaming) containers with UNSUPPORTED
+echo "== v8 rejected by memory API =="
+sed 's/^echo "== compression options/true/' /dev/null 2>/dev/null
+# auto-default output name strips .v8
+cp "$STDIR/out.v8" "$STDIR/named.v8"
+( cd "$STDIR" && "$BENC" -q -f -p "$PW" named.v8 >/dev/null 2>&1 )
+expect_file "$STDIR/named" "v8 default output drops .v8 extension"
+cmp -s "$STDIR/in.bin" "$STDIR/named" && ok "v8 auto-name output round-trip" || bad "v8 auto-name output differs"
 # compression options
 for c in none zstd; do
     "$BENC" encrypt --stream -q -f -c $c -p "$PW" "$STDIR/in.bin" "$STDIR/s$c.v8" >/dev/null 2>&1

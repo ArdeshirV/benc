@@ -944,6 +944,29 @@ static void test_stream_pq_hybrid(void)
     benc_zeroize(sk, sizeof sk);
 }
 
+static void test_v8_rejected_by_memory_api(void)
+{
+    benc_encrypt_opts eo; benc_decrypt_opts dop; benc_stream_opts so;
+    s_rd r; s_wr w = {0}; benc_info info; benc_buf out = BENC_BUF_INIT;
+    const char *msg = "v8 memory api check";
+    benc_stream_opts_init(&so); benc_encrypt_opts_init(&eo);
+    eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+    eo.iterations = 1000; eo.compression = BENC_COMP_NONE;
+    so.encrypt = &eo;
+    r.d = (const uint8_t *)msg; r.n = strlen(msg); r.pos = 0;
+    if (benc_encrypt_stream(s_rd_cb, &r, s_wr_cb, &w, &so) != BENC_OK) {
+        CHECK("v8 memory api setup", 0); free(w.d); return;
+    }
+    CHECK("container_info rejects v8 as UNSUPPORTED",
+          benc_container_info(w.d, w.n, &info) == BENC_E_UNSUPPORTED);
+    benc_decrypt_opts_init(&dop);
+    dop.password = (const uint8_t *)"pw"; dop.password_len = 2;
+    CHECK("benc_decrypt rejects v8 as UNSUPPORTED",
+          benc_decrypt(w.d, w.n, &dop, &out, NULL) == BENC_E_UNSUPPORTED &&
+          out.data == NULL);
+    free(w.d);
+}
+
 static void test_stream_auth_and_cancel(void)
 {
     benc_encrypt_opts eo; benc_decrypt_opts dop;
@@ -1010,6 +1033,7 @@ int main(void)
     test_legacy_kem_rejected();
     test_stream_roundtrip();
     test_stream_pq_hybrid();
+    test_v8_rejected_by_memory_api();
     test_stream_auth_and_cancel();
     test_mlkem_api_pq_hybrid();
 

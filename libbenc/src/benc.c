@@ -1789,6 +1789,8 @@ static char *default_decrypt_output(const char *in)
         return xstrdup_cat(in, n - 4, "");
     if (n > 5 && ci_equal(in + n - 5, ".benc"))
         return xstrdup_cat(in, n - 5, "");
+    if (n > 3 && ci_equal(in + n - 3, ".v8"))
+        return xstrdup_cat(in, n - 3, "");
     return xstrdup_cat(in, n, ".dec");
 }
 
