@@ -83,3 +83,42 @@ jobs:
           ASAN_OPTIONS=detect_leaks=1 ./benc_asan encrypt --stream -q -f -p pw /tmp/s.bin /tmp/s.v8
           ASAN_OPTIONS=detect_leaks=1 ./benc_asan decrypt --stream -q -f -p pw /tmp/s.v8 /tmp/s.out
           cmp /tmp/s.bin /tmp/s.out
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Makefile
+        run: |
+          make clean
+          make TARGET=native
+      - name: Run CLI test suite
+        run: sh tests/run_tests.sh build/native/benc
+      - name: Configure and build with CMake
+        run: |
+          cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+          cmake --build build-cmake -j4
+      - name: Run CTest
+        run: ctest --test-dir build-cmake --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake (MSVC)
+        run: cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+      - name: Build
+        run: cmake --build build-cmake --config Release
+      - name: Run API tests
+        run: ctest --test-dir build-cmake -C Release --output-on-failure -R benc_api
+      - name: CLI smoke test (Windows)
+        shell: cmd
+        run: |
+          echo hello> in.txt
+          build-cmake\Release\benc.exe --version
+          build-cmake\Release\benc.exe encrypt -q -f -p pw in.txt out.bcb
+          build-cmake\Release\benc.exe decrypt -q -f -p pw out.bcb dec.txt
+          fc in.txt dec.txt
+          build-cmake\Release\benc.exe encrypt --stream -q -f -p pw in.txt out.v8
+          build-cmake\Release\benc.exe decrypt -q -f -p pw out.v8 dec2.txt
+          fc in.txt dec2.txt

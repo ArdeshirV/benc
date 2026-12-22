@@ -44,6 +44,8 @@ target_include_directories(benc_static PRIVATE
 target_compile_definitions(benc_static PRIVATE
     _POSIX_C_SOURCE=200809L
 )
+# Consumers of the static library must not see __declspec(dllimport) on Windows.
+target_compile_definitions(benc_static PUBLIC BENC_STATIC)
 set_target_properties(benc_static PROPERTIES OUTPUT_NAME benc)
 
 if(BUILD_SHARED_LIBS)

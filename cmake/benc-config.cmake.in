@@ -27,6 +27,7 @@ if(NOT TARGET benc::benc)
             set_target_properties(benc::benc PROPERTIES
                 IMPORTED_LOCATION "${BENC_LIBRARY}"
                 INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+                INTERFACE_COMPILE_DEFINITIONS "BENC_STATIC"
             )
         endif()
     endif()
