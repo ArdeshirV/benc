@@ -1092,6 +1092,19 @@ static int api_validate_encrypt(const uint8_t *input, size_t input_len,
     return 0;
 }
 
+typedef struct {
+    benc_progress_fn fn;
+    void *user;
+} api_progress_ctx;
+
+static int api_progress_cb(uint64_t done, uint64_t total, void *ctx)
+{
+    api_progress_ctx *p = (api_progress_ctx *)ctx;
+    if (!p || !p->fn)
+        return 0;
+    return p->fn(done, total, p->user);
+}
+
 static benc_status api_encrypt_mem(const uint8_t *input, size_t input_len,
                                    const benc_encrypt_opts *opts,
                                    uint8_t **output, size_t *output_len)
@@ -1133,13 +1146,29 @@ static benc_status api_encrypt_mem(const uint8_t *input, size_t input_len,
             memcpy(payload, input, input_len);
         payload_len = input_len;
     } else if (comp == BENC_COMP_LZMA2) {
+        api_progress_ctx pctx;
+        pctx.fn = opts->progress; pctx.user = opts->progress_user;
         if (benc_lzma2_encode_mem(input, input_len, &payload, &payload_len,
-                                  level, NULL, NULL) != 0)
-            return BENC_E_CODEC;
+                                  level,
+                                  opts->progress ? api_progress_cb : NULL,
+                                  opts->progress ? &pctx : NULL) != 0) {
+            st = (opts->progress && opts->progress(input_len, input_len,
+                                                   opts->progress_user) != 0)
+                 ? BENC_E_CANCELLED : BENC_E_CODEC;
+            goto cleanup;
+        }
     } else {
+        api_progress_ctx pctx;
+        pctx.fn = opts->progress; pctx.user = opts->progress_user;
         if (benc_zstd_encode_mem(input, input_len, &payload, &payload_len,
-                                 level, NULL, NULL) != 0)
-            return BENC_E_CODEC;
+                                 level,
+                                 opts->progress ? api_progress_cb : NULL,
+                                 opts->progress ? &pctx : NULL) != 0) {
+            st = (opts->progress && opts->progress(input_len, input_len,
+                                                   opts->progress_user) != 0)
+                 ? BENC_E_CANCELLED : BENC_E_CODEC;
+            goto cleanup;
+        }
     }
 
     if (opts->limits && opts->limits->max_output_bytes != BENC_UNLIMITED &&
