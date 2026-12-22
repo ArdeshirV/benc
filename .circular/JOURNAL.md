@@ -239,3 +239,9 @@ No new defects found; no code changes required this cycle.
 - Memory API returns BENC_E_UNSUPPORTED for v8 containers (was FORMAT); tests added.
 - Default decrypt output strips .v8 extension.
 - CLI 153, API 86; docs updated; release v2.1.1 published (21 zips + SHA256SUMS).
+
+## 2026-12-22 — v2.1.1 follow-up
+
+- Fixed CLI: --textout with --stream now rejected (RC_USAGE 3) instead of silently ignored.
+- Verified stdin->file streaming, -n with stream, info v8 PQ shows Mode/KEM/Compression/Chunk.
+- Tests: CLI 154, API 86; ASan CLI streaming clean.
