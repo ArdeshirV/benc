@@ -1,4 +1,4 @@
-# 🔐 benc v2.1.5 — Streaming & File API (container v8)
+# 🔐 benc v2.1.6 — Streaming & File API (container v8)
 
 **Tiny, dependency-free file & directory encryption — one password, one file.**
 PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · FIPS 203 ML-KEM · **Streaming**
@@ -15,7 +15,7 @@ PBKDF2-HMAC-SHA256 · ChaCha20 · HMAC-SHA256 · LZMA2/Zstd · FIPS 203 ML-KEM �
 - Atomic file output: failed or cancelled runs never leave a partial output file
 - `benc info` understands v8 containers
 - Existing v7 memory API, CLI and formats unchanged
-- **2.1.5 fixes**: memory API returns `BENC_E_UNSUPPORTED` for v8 containers;
+- **2.1.6 fixes**: memory API returns `BENC_E_UNSUPPORTED` for v8 containers;
   default decrypt output strips `.v8`; CLI streaming auto-detect polish
 
 ---

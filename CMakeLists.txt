@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(benc VERSION 2.1.5 LANGUAGES C)
+project(benc VERSION 2.1.6 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -17,7 +17,7 @@ include(GNUInstallDirs)
 
 set(LIBBENC_VERSION_MAJOR 2)
 set(LIBBENC_VERSION_MINOR 1)
-set(LIBBENC_VERSION_PATCH 5)
+set(LIBBENC_VERSION_PATCH 6)
 
 add_library(benc_static STATIC
     libbenc/src/benc.c
