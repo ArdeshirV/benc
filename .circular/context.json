@@ -2,14 +2,14 @@
   "repository": "ArdeshirV/benc",
   "version": "2.1.10",
   "branch": "main",
-  "last_release_tag": "v2.1.9",
+  "last_release_tag": "v2.1.10",
   "container_format": 7,
   "kem": "FIPS 203 ML-KEM (mlkem-native v2.1.0)",
   "tests": {
     "cli": 155,
     "api": 98
   },
-  "status": "v2.1.9 published (21 zips + SHA256SUMS, checksum verified)",
+  "status": "v2.1.10 published (21 zips + SHA256SUMS, checksum verified)",
   "container_formats": [
     5,
     6,
