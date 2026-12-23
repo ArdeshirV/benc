@@ -124,3 +124,13 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
   none 5). Now returns BENC_E_INVALID_ARG.
 - Tests: API 94 (7 new malformed-decompress/level checks); fuzz harness now
   fuzzes benc_decompress for lzma2/zstd, 50k iterations ASan/UBSan clean.
+
+
+## 2026-12-23 — zstd decoder UB (v2.1.9)
+
+- **B-025 P0 FIXED**: `benc_zstd_decode_mem` passed NULL `out` to
+  `memcpy`/`memset` when a zero-size raw/RLE block appeared before any output
+  allocation (UBSan null-pointer). Guard size==0 and allocate a 1-byte output
+  buffer so empty output is non-NULL.
+- Regression tests: zstd zero-size raw block; empty-input round trip for
+  none/lzma2/zstd. API 98.

@@ -972,6 +972,35 @@ static void test_decompress_malformed(void)
               benc_decompress(NULL, BENC_COMP_LZMA2, t, sizeof t, &out,
                               NULL, NULL, NULL) == BENC_E_CODEC);
     }
+    /* zstd frame with a zero-size raw block before any output (UB fixed) */
+    {
+        static const uint8_t zb[9] = {
+            0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x00, 0x01, 0x00, 0x00
+        };
+        benc_buf zout = BENC_BUF_INIT;
+        CHECK("zstd zero-size raw block accepted (no UB)",
+              benc_decompress(NULL, BENC_COMP_ZSTD, zb, sizeof zb, &zout,
+                              NULL, NULL, NULL) == BENC_OK && zout.len == 0);
+        benc_buf_free(&zout);
+    }
+    /* empty input round trip for every codec */
+    {
+        int c;
+        for (c = BENC_COMP_NONE; c <= BENC_COMP_ZSTD; c++) {
+            benc_buf ce = BENC_BUF_INIT, cd = BENC_BUF_INIT;
+            int lv = c == BENC_COMP_ZSTD ? 3 : (c == BENC_COMP_LZMA2 ? 6 : 0);
+            benc_status r = benc_compress(NULL, c, lv, 0, (const uint8_t *)"",
+                                          0, &ce, NULL, NULL, NULL);
+            if (r == BENC_OK)
+                r = benc_decompress(NULL, c, ce.data, ce.len, &cd,
+                                    NULL, NULL, NULL);
+            CHECK(c == 0 ? "empty compress none" :
+                  c == 1 ? "empty compress lzma2" : "empty compress zstd",
+                  r == BENC_OK && cd.len == 0);
+            benc_buf_free(&ce);
+            benc_buf_free(&cd);
+        }
+    }
     CHECK("compress zstd invalid level rejected",
           benc_compress(NULL, BENC_COMP_ZSTD, 99, 0, junk, 4, &out,
                         NULL, NULL, NULL) == BENC_E_INVALID_ARG);

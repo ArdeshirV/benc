@@ -972,6 +972,10 @@ int benc_zstd_decode_mem(const uint8_t *in, size_t in_len,
     if (cb)
         cb(0, (unsigned long long)in_len, cb_ctx);
     bz_tables_init();
+    out = (uint8_t *)malloc(1);   /* non-NULL even for empty output */
+    if (!out)
+        return -1;
+    out_cap = 1;
 
     if (in_len < 6 || in[0] != BZ_MAGIC0 || in[1] != BZ_MAGIC1 ||
         in[2] != BZ_MAGIC2 || in[3] != BZ_MAGIC3)
@@ -1019,18 +1023,22 @@ int benc_zstd_decode_mem(const uint8_t *in, size_t in_len,
         if (type == 0) {
             if (size > in_len - p || size > (size_t)-1 - op)
                 goto out;
-            if (bz_grow(&out, &out_cap, op + size) != 0)
-                goto out;
-            memcpy(out + op, in + p, size);
-            op += size;
+            if (size) {
+                if (bz_grow(&out, &out_cap, op + size) != 0)
+                    goto out;
+                memcpy(out + op, in + p, size);
+                op += size;
+            }
             p += size;
         } else if (type == 1) {
             if (p >= in_len || size > (size_t)-1 - op)
                 goto out;
-            if (bz_grow(&out, &out_cap, op + size) != 0)
-                goto out;
-            memset(out + op, in[p], size);
-            op += size;
+            if (size) {
+                if (bz_grow(&out, &out_cap, op + size) != 0)
+                    goto out;
+                memset(out + op, in[p], size);
+                op += size;
+            }
             p += 1;
         } else {
             size_t produced = 0;

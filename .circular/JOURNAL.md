@@ -354,3 +354,9 @@ No new defects found; no code changes required this cycle.
   properties byte unchecked; benc_compress level unchecked.
 - Fixed all; added regression tests + extended fuzz harness to decompress.
 - CLI 155, API 94, fuzz 50k ASan clean.
+
+
+## 2026-12-23 — zstd decoder UB fix (v2.1.9)
+
+- UBSan found null-pointer memcpy/memset with zero-size zstd block before
+  allocation. Fixed; empty output non-NULL. API 98; CLI 155; ASan/UBSan clean.
