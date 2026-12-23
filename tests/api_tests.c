@@ -944,6 +944,46 @@ static void test_stream_pq_hybrid(void)
     benc_zeroize(sk, sizeof sk);
 }
 
+/* malformed compressed streams must be rejected without OOB reads */
+static void test_decompress_malformed(void)
+{
+    uint8_t junk[64];
+    benc_buf out = BENC_BUF_INIT;
+    int i;
+
+    for (i = 0; i < (int)sizeof junk; i++) junk[i] = 0x5a;
+    CHECK("decompress garbage lzma2 rejected",
+          benc_decompress(NULL, BENC_COMP_LZMA2, junk, (size_t)sizeof junk,
+                          &out, NULL, NULL, NULL) == BENC_E_CODEC && out.data == NULL);
+    CHECK("decompress garbage zstd rejected",
+          benc_decompress(NULL, BENC_COMP_ZSTD, junk, (size_t)sizeof junk,
+                          &out, NULL, NULL, NULL) == BENC_E_CODEC && out.data == NULL);
+    /* truncated uncompressed-chunk header (control 0x01, only 1 size byte) */
+    {
+        uint8_t t[2] = { 0x01, 0x00 };
+        CHECK("decompress truncated chunk rejected",
+              benc_decompress(NULL, BENC_COMP_LZMA2, t, sizeof t, &out,
+                              NULL, NULL, NULL) == BENC_E_CODEC);
+    }
+    /* size claims 1000 bytes but only 4 present */
+    {
+        uint8_t t[7] = { 0x01, 0x03, 0xE7, 'a', 'b', 'c', 'd' };
+        CHECK("decompress short chunk rejected",
+              benc_decompress(NULL, BENC_COMP_LZMA2, t, sizeof t, &out,
+                              NULL, NULL, NULL) == BENC_E_CODEC);
+    }
+    CHECK("compress zstd invalid level rejected",
+          benc_compress(NULL, BENC_COMP_ZSTD, 99, 0, junk, 4, &out,
+                        NULL, NULL, NULL) == BENC_E_INVALID_ARG);
+    CHECK("compress lzma2 invalid level rejected",
+          benc_compress(NULL, BENC_COMP_LZMA2, -2, 0, junk, 4, &out,
+                        NULL, NULL, NULL) == BENC_E_INVALID_ARG);
+    CHECK("compress none nonzero level rejected",
+          benc_compress(NULL, BENC_COMP_NONE, 5, 0, junk, 4, &out,
+                        NULL, NULL, NULL) == BENC_E_INVALID_ARG);
+    benc_buf_free(&out);
+}
+
 static void test_v8_rejected_by_memory_api(void)
 {
     benc_encrypt_opts eo; benc_decrypt_opts dop; benc_stream_opts so;
@@ -1046,6 +1086,7 @@ int main(void)
     test_legacy_kem_rejected();
     test_stream_roundtrip();
     test_stream_pq_hybrid();
+    test_decompress_malformed();
     test_v8_rejected_by_memory_api();
     test_stream_auth_and_cancel();
     test_mlkem_api_pq_hybrid();

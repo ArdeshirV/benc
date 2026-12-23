@@ -108,3 +108,19 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
   three parameter sets; CLI 136/136, API 75/75, ASan/UBSan clean, CLI<->API
   PQ/hybrid interop verified both directions.
 - **Version**: 2.0.0 (breaking).
+
+
+## 2026-12-23 — LZMA2 decoder hardening (v2.1.8)
+
+- **B-021 P0 FIXED**: `bc_lzma2_decode_stream` had an out-of-bounds read on a
+  malformed uncompressed chunk (size check `ip + sz > in_len` was wrapped by
+  `|| op + sz > out_cap`, then memcpy read `sz` bytes anyway). Rewrote checks
+  with subtraction form; reject chunk if data missing.
+- **B-022 P0 FIXED**: probability table was only initialized when
+  reset_state/reset_dict; a first chunk without reset used uninitialized
+  memory. Always `lzma_probs_init` on allocation.
+- **B-023 P1 FIXED**: LZMA2 properties byte (0..224) now validated.
+- **B-024 P1 FIXED**: `benc_compress` ignored invalid level (zstd 99, lzma2 -2,
+  none 5). Now returns BENC_E_INVALID_ARG.
+- Tests: API 94 (7 new malformed-decompress/level checks); fuzz harness now
+  fuzzes benc_decompress for lzma2/zstd, 50k iterations ASan/UBSan clean.

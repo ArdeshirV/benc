@@ -1757,12 +1757,18 @@ BENC_API benc_status benc_compress(void *ctx, int codec, int level, int threads,
     if (!output || (input_len && !input))
         return BENC_E_INVALID_ARG;
     if (codec == BENC_COMP_LZMA2) {
+        if (level < 0 || level > 9)
+            return BENC_E_INVALID_ARG;
         rc = benc_lzma2_encode_mem(input, input_len, &out, &out_len, level,
                                    progress, progress_user);
     } else if (codec == BENC_COMP_ZSTD) {
+        if (level < 1 || level > 19)
+            return BENC_E_INVALID_ARG;
         rc = benc_zstd_encode_mem(input, input_len, &out, &out_len, level,
                                   progress, progress_user);
     } else if (codec == BENC_COMP_NONE) {
+        if (level != 0)
+            return BENC_E_INVALID_ARG;
         out = (uint8_t *)malloc(input_len ? input_len : 1);
         if (!out)
             return BENC_E_NOMEM;

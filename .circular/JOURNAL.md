@@ -345,3 +345,12 @@ No new defects found; no code changes required this cycle.
   - windows (windows-latest, MSVC Release): build OK, CTest benc_api passed,
     CLI smoke: --version, v7 encrypt/decrypt fc match, v8 stream encrypt/decrypt fc match
 - Platform status updated: macOS and Windows (MSVC) now runtime verified via CI.
+
+
+## 2026-12-23 — LZMA2 decoder P0 hardening (v2.1.8)
+
+- Found via edge-case probe + ASan: OOB read in LZMA2 uncompressed-chunk size
+  check; uninitialized probability table on first chunk without reset;
+  properties byte unchecked; benc_compress level unchecked.
+- Fixed all; added regression tests + extended fuzz harness to decompress.
+- CLI 155, API 94, fuzz 50k ASan clean.

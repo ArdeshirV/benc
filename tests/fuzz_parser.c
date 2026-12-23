@@ -86,6 +86,13 @@ int main(int argc, char **argv)
         benc_container_info(buf, n, &info);
         st = benc_decrypt(buf, n, &dop, &out, &info);
         benc_buf_free(&out);
+        /* fuzz the compression decoders too */
+        {
+            benc_comp c = (i & 1) ? BENC_COMP_LZMA2 : BENC_COMP_ZSTD;
+            out = (benc_buf)BENC_BUF_INIT;
+            benc_decompress(NULL, c, buf, n, &out, NULL, NULL, NULL);
+            benc_buf_free(&out);
+        }
         if (st == BENC_OK)
             fprintf(stderr, "unexpected decrypt success at iter %ld\n", i);
 

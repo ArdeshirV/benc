@@ -1864,11 +1864,13 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
         if (control < 0x80) {
             /* uncompressed chunk */
             uint32_t sz;
-            if (ip + 2 > in_len)
+            if (in_len - ip < 2)
                 goto fail;
             sz = (((uint32_t)in[ip] << 8) | in[ip + 1]) + 1;
             ip += 2;
-            if (ip + sz > in_len || op + (size_t)sz > out_cap) {
+            if ((size_t)sz > in_len - ip)
+                goto fail;
+            if (op + (size_t)sz > out_cap) {
                 if (op > (size_t)-1 - (size_t)sz - 4096)
                     goto fail;
                 if (bc_grow(&out, &out_cap, op + (size_t)sz + 4096) != 0)
@@ -1883,27 +1885,31 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
             uint32_t usize, csize;
             int reset_dict = (control >= 0xC0);
             int reset_state = (control >= 0xA0);
-            if (ip + 4 > in_len)
+            if (in_len - ip < 4)
                 goto fail;
             usize = (((uint32_t)(control & 0x1F) << 16) |
                      ((uint32_t)in[ip] << 8) | in[ip + 1]) + 1;
             csize = (((uint32_t)in[ip + 2] << 8) | in[ip + 3]) + 1;
             ip += 4;
             if (reset_dict) {
-                if (ip + 1 > in_len)
+                if (in_len - ip < 1)
+                    goto fail;
+                if (in[ip] >= 225u)       /* LZMA2 props byte range */
                     goto fail;
                 ip += 1; /* props byte */
             }
-            if (ip + csize > in_len)
+            if ((size_t)csize > in_len - ip)
                 goto fail;
             if (!have_probs) {
                 probs = (lzma_probs *)malloc(sizeof(lzma_probs));
                 if (!probs)
                     goto fail;
+                lzma_probs_init(probs);
                 have_probs = 1;
+            } else if (reset_state || reset_dict) {
+                lzma_probs_init(probs);
             }
             if (reset_state || reset_dict) {
-                lzma_probs_init(probs);
                 state = 0;
                 reps[0] = reps[1] = reps[2] = reps[3] = 1u;
             }
