@@ -134,3 +134,14 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
   buffer so empty output is non-NULL.
 - Regression tests: zstd zero-size raw block; empty-input round trip for
   none/lzma2/zstd. API 98.
+
+
+## 2026-12-23 — GCC -fanalyzer findings (v2.1.10)
+
+- **B-026 P1 FIXED**: benc_tar_extract leaked `FILE *f` and `char *in` on many
+  early-return error paths; refactored all error paths through `fail:`/`fail_f:`
+  (also fixed accidental double free introduced during refactor).
+- **B-027 P2 FIXED**: sha256_core now zero-initializes `w[64]` (analyzer
+  CWE-457 report; logically all elements were assigned).
+- GCC -fanalyzer is clean on benc.c, benc_api.c, benc_stream.c, benc_codecs.c,
+  benc_tar.c, benc_crypto.c.

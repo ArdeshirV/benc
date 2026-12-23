@@ -50,7 +50,7 @@ static const uint32_t sha256_k[64] = {
 
 static void sha256_core(uint32_t st[8], const uint32_t blk[16])
 {
-    uint32_t w[64];
+    uint32_t w[64] = { 0 };
     uint32_t a, b, c, d, e, f, g, h;
     int i;
 

@@ -368,3 +368,10 @@ No new defects found; no code changes required this cycle.
 - v7 memory decrypt (100k mutated valid containers) clean.
 - benc_tar_extract (20k random/header-plausible) clean.
 - Recorded in TESTS.md; no new defects.
+
+
+## 2026-12-23 — GCC -fanalyzer cleanup (v2.1.10)
+
+- Fixed FILE/memory leaks in benc_tar_extract error paths (CWE-775/CWE-401).
+- Zero-init sha256_core w[] (CWE-457 report).
+- -fanalyzer clean across library sources; tar fuzz 20k ASan+leaks clean.

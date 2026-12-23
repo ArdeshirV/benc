@@ -417,19 +417,20 @@ int benc_tar_extract(const char *src, const char *dest,
     if (!f)
         return -1;
     if (fseek(f, 0, SEEK_END) != 0)
-        return -1;
+        goto fail_f;
     fsz = ftell(f);
     if (fsz < 0)
-        return -1;
+        goto fail_f;
     if (fseek(f, 0, SEEK_SET) != 0)
-        return -1;
+        goto fail_f;
     len = (size_t)fsz;
     in = (char *)malloc(len + 1);
     if (!in)
-        return -1;
+        goto fail_f;
     if (len > 0 && fread(in, 1, len, f) != len)
-        return -1;
+        goto fail;
     fclose(f);
+    f = NULL;
     in[len] = '\0';
     if (cb)
         cb(0, (unsigned long long)len, cb_ctx);
@@ -469,7 +470,7 @@ int benc_tar_extract(const char *src, const char *dest,
             if (pn > 0) {
                 n2 = snprintf(combined, sizeof combined, "%s/%s", prefix, name);
                 if (n2 < 0 || (size_t)n2 >= sizeof combined)
-                    return -1;
+                    goto fail;
                 snprintf(name, sizeof name, "%s", combined);
             }
         }
@@ -496,13 +497,13 @@ int benc_tar_extract(const char *src, const char *dest,
             for (ni = 0; ni < BC_TAR_NAME_MAX && name[ni]; ni++) {}
             /* name must not contain NUL bytes (already C-string, but check prefix) */
             if (strlen(name) >= BC_TAR_NAME_MAX - 1)
-                return -1;
+                goto fail;
             /* reject absolute */
             if (name[0] == '/' || name[0] == '\\')
-                return -1;
+                goto fail;
             /* reject drive letter (Windows) */
             if (strlen(name) >= 2 && name[1] == ':')
-                return -1;
+                goto fail;
             /* reject any component that is ".." or empty */
             {
                 char tmp[BC_TAR_NAME_MAX];
@@ -511,56 +512,53 @@ int benc_tar_extract(const char *src, const char *dest,
                 tok = strtok(tmp, "/\\");
                 while (tok) {
                     if (tok[0] == '\0' || (tok[0]=='.' && tok[1]=='.' && tok[2]=='\0'))
-                        return -1;
+                        goto fail;
                     tok = strtok(NULL, "/\\");
                 }
             }
         }
         if (snprintf(full, sizeof full, "%s/%s", dest, name) >= (int)sizeof full)
-            return -1;
+            goto fail;
         if (typeflag == '5') {
             if (benc_mkdir_p(full) != 0)
-                return -1;
+                goto fail;
         } else if (typeflag == '0' || typeflag == 0 || typeflag == '2') {
             flen = strlen(full);
             if (flen >= sizeof dirp)
-                return -1;
+                goto fail;
             memcpy(dirp, full, flen + 1);
             slash = strrchr(dirp, '/');
             if (slash && slash != dirp) {
                 *slash = '\0';
                 if (benc_mkdir_p(dirp) != 0)
-                    return -1;
+                    goto fail;
                 *slash = '/';
             }
             if (typeflag == '2') {
                 /* refuse symlinks entirely (security: symlink escape) */
-                free(in);
-                return -1;
+                goto fail;
             } else {
-                if (size > len - pos - BC_TAR_BLOCK) {
-                    free(in);
-                    return -1;
-                }
+                if (size > len - pos - BC_TAR_BLOCK)
+                    goto fail;
                 {
                     FILE *of = fopen(full, "wb");
                     size_t rem = size;
                     unsigned char *odata = (unsigned char *)in + pos + BC_TAR_BLOCK;
                     if (!of)
-                        return -1;
+                        goto fail;
                     while (rem > 0) {
                         size_t n = rem > 4096 ? 4096 : rem;
                         if (fwrite(odata, 1, n, of) != n)
-                            return -1;
+                            goto fail;
                         odata += n;
                         rem -= n;
                     }
                     if (fclose(of) != 0)
-                        return -1;
+                        goto fail;
                 }
             }
         } else {
-            return -1;
+            goto fail;
         }
         pos += BC_TAR_BLOCK + (((size + 511) / 512) * 512);
         if (cb)
@@ -570,4 +568,14 @@ int benc_tar_extract(const char *src, const char *dest,
         cb((unsigned long long)len, (unsigned long long)len, cb_ctx);
     free(in);
     return 0;
+
+fail:
+    if (f)
+        fclose(f);
+    free(in);
+    return -1;
+
+fail_f:
+    fclose(f);
+    return -1;
 }
