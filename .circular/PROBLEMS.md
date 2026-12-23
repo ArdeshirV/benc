@@ -145,3 +145,14 @@ Priorities: P0 (crypto/memory/data/security) · P1 (API/build/compat/functional)
   CWE-457 report; logically all elements were assigned).
 - GCC -fanalyzer is clean on benc.c, benc_api.c, benc_stream.c, benc_codecs.c,
   benc_tar.c, benc_crypto.c.
+
+
+## 2026-12-23 — clang static analyzer (v2.1.11)
+
+- **B-028 P2 FIXED**: benc_api.c decode_text_body could pass NULL to memcpy
+  if the first body line were empty and a later line non-empty (analyzer
+  core.NonNullParamChecker); guarded.
+- **B-029 P2 FIXED**: benc_stream.c memcpy(h.kem_pk, eo->kem_public_key, len)
+  without NULL check (defensive); guarded.
+- Clang --analyze clean on benc_api/benc_stream/benc_tar/benc_crypto; codecs
+  warnings reviewed (FSE norms sums == table sizes; harmless dead store).

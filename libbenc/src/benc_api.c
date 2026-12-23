@@ -971,7 +971,10 @@ static int decode_text_body(const uint8_t *data, size_t len, size_t off,
                 if (!na) { free(acc); free(buf); return -1; }
                 acc = na; acc_cap = nc;
             }
-            memcpy(acc + acc_len, data + ls, ll);
+            if (ll) {
+                if (!acc) { free(buf); return -1; }
+                memcpy(acc + acc_len, data + ls, ll);
+            }
             acc_len += ll;
         }
         if (!done || !acc) { free(acc); free(buf); return -1; }

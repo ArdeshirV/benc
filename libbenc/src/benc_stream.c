@@ -608,7 +608,11 @@ BENC_API benc_status benc_encrypt_stream(benc_stream_read_fn rd, void *rd_user,
         h.kem_ps = eo->mlkem_param_set;
         h.kem_ct_len = ctl;
         h.kem_pk_len = eo->kem_public_key_len;
-        memcpy(h.kem_pk, eo->kem_public_key, h.kem_pk_len);
+        if (h.kem_pk_len) {
+            if (!eo->kem_public_key)
+                return BENC_E_INVALID_ARG;
+            memcpy(h.kem_pk, eo->kem_public_key, h.kem_pk_len);
+        }
         kem_ss_len = ssl;
     }
 

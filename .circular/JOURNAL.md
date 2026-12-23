@@ -375,3 +375,10 @@ No new defects found; no code changes required this cycle.
 - Fixed FILE/memory leaks in benc_tar_extract error paths (CWE-775/CWE-401).
 - Zero-init sha256_core w[] (CWE-457 report).
 - -fanalyzer clean across library sources; tar fuzz 20k ASan+leaks clean.
+
+
+## 2026-12-23 — clang static analyzer pass (v2.1.11)
+
+- Fixed 2 defensive null-memcpy paths (api body decode, stream kem pk).
+- Reviewed codecs analyzer warnings: false positive (norms sum to table size)
+  and dead store (harmless).
