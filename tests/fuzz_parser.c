@@ -53,6 +53,7 @@ int main(int argc, char **argv)
 {
     long iters = argc > 1 ? atol(argv[1]) : 20000;
     long i;
+    uint8_t buf[1400];
     benc_decrypt_opts dop;
     benc_stream_opts sd;
     benc_stream_opts_init(&sd);
@@ -61,7 +62,6 @@ int main(int argc, char **argv)
     sd.decrypt = &dop;
 
     for (i = 0; i < iters; i++) {
-        uint8_t buf[1400];
         size_t n, k;
         benc_info info;
         benc_buf out = BENC_BUF_INIT;
@@ -99,6 +99,38 @@ int main(int argc, char **argv)
         r.d = buf; r.n = n; r.pos = 0;
         benc_decrypt_stream(rcb, &r, wcb, &w, &sd);
     }
-    printf("fuzz_parser: %ld iterations, no crash\n", iters);
+    /* Phase 2: mutate a valid v7 container (exercises decrypt + decompress) */
+    {
+        benc_encrypt_opts eo;
+        benc_encrypt_opts_init(&eo);
+        eo.password = (const uint8_t *)"pw"; eo.password_len = 2;
+        eo.iterations = 100; eo.compression = BENC_COMP_LZMA2;
+        eo.format = BENC_FMT_BINARY;
+        {
+            uint8_t msg[4096];
+            benc_buf base = BENC_BUF_INIT;
+            size_t k;
+            for (k = 0; k < sizeof msg; k++) msg[k] = (uint8_t)(k * 5 + 3);
+            if (benc_encrypt(msg, sizeof msg, &eo, &base) == BENC_OK) {
+                for (i = 0; i < iters; i++) {
+                    size_t n = base.len;
+                    if (n > sizeof buf) n = sizeof buf;
+                    if ((i & 1) && n) n = 1 + (size_t)(rng() % n);
+                    memcpy(buf, base.data, n);
+                    for (k = 0; k < 1 + (rng() % 4); k++)
+                        if (n) buf[rng() % n] ^= (uint8_t)rng();
+                    {
+                        benc_buf out = BENC_BUF_INIT;
+                        benc_info info;
+                        benc_decrypt(buf, n, &dop, &out, &info);
+                        benc_buf_free(&out);
+                        benc_container_info(buf, n, &info);
+                    }
+                }
+                benc_buf_free(&base);
+            }
+        }
+    }
+    printf("fuzz_parser: %ld iterations x2 phases, no crash\n", iters);
     return 0;
 }

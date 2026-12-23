@@ -238,3 +238,13 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 - sanitizers: ASan/UBSan API 87/87, fuzz 20000 iters, CLI streaming ASan
 - macos: CLI 155/155, CTest 2/2
 - windows (MSVC): CTest benc_api pass; CLI v7 + v8 smoke round-trips pass
+
+
+## Codec/parser fuzzing (2026-12-23)
+
+- LZMA2 random + control-biased: 200k iterations ASan/UBSan clean
+- zstd valid-frame mutations: 200k iterations ASan/UBSan clean (found+fixed B-025)
+- v8 stream decrypt mutated valid container: 100k iterations ASan/UBSan clean
+- v7 memory decrypt mutated valid container: 100k iterations ASan/UBSan clean
+- benc_tar_extract random/header-plausible: 20k iterations ASan/UBSan clean
+- tests/fuzz_parser.c (codified): 20k default / 50k run clean

@@ -360,3 +360,11 @@ No new defects found; no code changes required this cycle.
 
 - UBSan found null-pointer memcpy/memset with zero-size zstd block before
   allocation. Fixed; empty output non-NULL. API 98; CLI 155; ASan/UBSan clean.
+
+
+## 2026-12-23 — extended fuzz coverage
+
+- v8 stream decrypt (100k mutated valid containers) clean under ASan/UBSan.
+- v7 memory decrypt (100k mutated valid containers) clean.
+- benc_tar_extract (20k random/header-plausible) clean.
+- Recorded in TESTS.md; no new defects.
