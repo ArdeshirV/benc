@@ -943,17 +943,33 @@ The CMake package exports `benc::benc` (static by default; set
 ---
 
 
+### Platform support matrix
+
+| Platform | Build | Runtime verification |
+| :--- | :--- | :--- |
+| Linux x86_64 | native | ✅ CLI 155/155, API 98/98, CTest 2/2, ASan/UBSan |
+| macOS (x86_64/arm64) | native (CI macos-latest) | ✅ CLI 155/155, CTest 2/2 |
+| Windows x86_64 | MSVC + MinGW | ✅ MSVC: CTest API, CLI v7+v8 smoke; Wine 10: CLI 155/155 |
+| Windows x86/ARM/ARM64 | MinGW cross-build | cross-build only |
+| Linux x86/ARM/ARM64 | cross-build | cross-build only |
+| FreeBSD x86/x86_64/ARM/ARM64 | cross-build | cross-build only |
+| Android x86_64/ARM/ARM64, Termux | NDK cross-build | cross-build only |
+
+A successful cross-build is **not** runtime verification; only rows marked ✅
+were executed.  CI (`.github/workflows/ci.yml`) runs Linux (Makefile + CMake +
+CTest + examples + symbol snapshot), sanitizers + fuzz, macOS runtime, and
+Windows MSCV runtime jobs.
+
 ### Platform-specific limitations
 
 - **Directory/archive encryption** is supported on POSIX (Linux, macOS, FreeBSD,
-  Termux/Android) and on Windows (Win32 directory enumeration `/`+`\` paths).
-  Verified on Linux x86_64 and Windows x64 under Wine 10 (directory pack/
-  unpack round-trip).  Symlinks are not archived on Windows.
+  Termux/Android) and on Windows (Win32 directory enumeration). Verified on
+  Linux x86_64 and Windows x64 (MSVC CI + Wine 10 directory round-trip).
+  Symlinks are not archived on Windows.
 - **Binary stdin/stdout** (`-`) on Windows switches the CRT to `_O_BINARY`, so
   byte pipes are not CRLF-translated.
-- Wine 10 runtime testing: full CLI suite 155/155 passes (v7/v8, directory
-  archives).  Wine truncates piped stdin to ~3.4 KB, which affects only direct
-  stdin tests under Wine, not native Windows or `benc` itself.
+- Wine 10 truncates piped stdin to ~3.4 KB (Wine limitation, not `benc`); all
+  155 CLI tests still pass with file-based I/O.
 
 <a id="files"></a>
 ## 🗂️ Files
@@ -963,7 +979,7 @@ libbenc/             self-contained library (all core functionality)
   include/benc/      public API headers (benc.h, benc_version.h, ...)
   src/               library implementation (crypto, codec, container, tar, kem, platform)
   vendor/mlkem-native/ vendored FIPS 203 ML-KEM (v2.1.0, Apache-2.0/ISC/MIT)
-  Makefile           library build (all 17 platforms)
+  Makefile           library build (21 cross-build targets + native)
   VERSION            single source of version
 cli/                 thin CLI wrapper
   src/main.c         entry point (calls libbenc public API only)

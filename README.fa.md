@@ -828,6 +828,19 @@ cmake --install build-cmake --prefix /usr/local
 
 ---
 
+### ماتریس پشتیبانی پلتفرم
+
+| پلتفرم | ساخت | تأیید زمان اجرا |
+| :--- | :--- | :--- |
+| Linux x86_64 | native | ✅ CLI 155/155، API 98/98، CTest 2/2، ASan/UBSan |
+| macOS | native (CI) | ✅ CLI 155/155، CTest 2/2 |
+| Windows x86_64 | MSVC + MinGW | ✅ MSVC: CTest API + CLI v7/v8؛ Wine 10: CLI 155/155 |
+| Windows x86/ARM/ARM64 | cross-build | فقط cross-build |
+| Linux x86/ARM/ARM64 | cross-build | فقط cross-build |
+| FreeBSD، Android، Termux | cross-build | فقط cross-build |
+
+cross-buildی موفق، تأیید زمان اجرا نیست.
+
 ### محدودیت‌های پلتفرم
 
 - **رمزگذاری پوشه/آرشیو** روی POSIX (Linux، macOS، FreeBSD، Termux/Android) و
