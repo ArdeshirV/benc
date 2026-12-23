@@ -20,8 +20,11 @@
   "last_release_commit": "86b6a15",
   "last_release_tag_commit": "86b6a15",
   "platform_runtime": {
-    "Linux x86_64": "runtime 155/155",
-    "Windows x86_64": "runtime 155/155 via Wine 10",
+    "Linux x86_64": "runtime verified: CLI 155/155, API 87/87, CTest 2/2, ASan/UBSan",
+    "macOS (GitHub macos-latest)": "runtime verified: CLI 155/155, CTest 2/2 (CI run 51202556658)",
+    "Windows x86_64 (GitHub windows-latest MSVC)": "build+runtime verified: API CTest passed, CLI v7+v8 smoke roundtrips (CI run 51202556658)",
+    "Windows x86_64 (Wine 10)": "runtime verified: CLI 155/155",
     "others": "cross-build only"
-  }
+  },
+  "ci_verified_run": "51202556658 (all 4 jobs success: linux, sanitizers, macos, windows)"
 }

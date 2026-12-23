@@ -230,3 +230,11 @@ Plus crypto symbols: `benc_chacha20_init`, `benc_chacha20_xor`, `benc_ct_equal`,
 
 - Wine 10 full CLI suite: 155/155 (directory pack/unpack, spaces/quote names).
 - Native Linux x86_64: 155/155; API 87/87; ASan/UBSan clean.
+
+
+## GitHub Actions runtime verification (2026-12-23, run 51202556658)
+
+- linux: CLI 155/155, CTest 2/2, symbols 63/63, examples OK
+- sanitizers: ASan/UBSan API 87/87, fuzz 20000 iters, CLI streaming ASan
+- macos: CLI 155/155, CTest 2/2
+- windows (MSVC): CTest benc_api pass; CLI v7 + v8 smoke round-trips pass

@@ -334,3 +334,14 @@ No new defects found; no code changes required this cycle.
 - CI: macOS and Windows (MSVC) runtime jobs added; tests/CMakeLists skips CLI
   shell suite on WIN32.
 - Release v2.1.7 published (22 assets), checksums verified.
+
+
+## 2026-12-23 — CI runtime verified on GitHub runners
+
+- Run 51202556658 (commit 82d970a / v2.1.7): all 4 jobs success
+  - linux: Makefile+CMake+CTest+symbols+examples OK
+  - sanitizers: API ASan/UBSan + fuzz harness 20000 iters + CLI ASan streaming OK
+  - macos (macos-latest): Makefile build, CLI suite 155/155, CTest 2/2
+  - windows (windows-latest, MSVC Release): build OK, CTest benc_api passed,
+    CLI smoke: --version, v7 encrypt/decrypt fc match, v8 stream encrypt/decrypt fc match
+- Platform status updated: macOS and Windows (MSVC) now runtime verified via CI.
