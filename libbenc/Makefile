@@ -35,19 +35,21 @@ ifeq ($(TARGET),termux-amd64)
 endif
 ifeq ($(TARGET),windows-x86)
     CC := i686-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-amd64)
     CC := x86_64-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm)
     CC := armv7-w64-mingw32-gcc
     AR := armv7-w64-mingw32-ar
-    CFLAGS += --target=armv7-w64-windows-gnu
+    CFLAGS += --target=armv7-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
     AR := aarch64-w64-mingw32-ar
-    CFLAGS += --target=aarch64-w64-windows-gnu
+    CFLAGS += --target=aarch64-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
@@ -68,8 +70,7 @@ ifeq ($(TARGET),android-amd64)
     CC := x86_64-linux-android21-clang
 endif
 ifeq ($(TARGET),bsd-x86)
-    CC := gcc
-    CFLAGS += -m32
+    CC := i686-linux-gnu-gcc
 endif
 ifeq ($(TARGET),bsd-arm)
     CC := arm-linux-gnueabihf-gcc
@@ -87,16 +88,14 @@ endif
 BUILD_DIR := build/$(TARGET)
 DIST_DIR := dist/$(TARGET)
 
-VENDOR = vendor/kyber
+MLKEM_VENDOR = vendor/mlkem-native
 
-SRCS = src/benc.c src/benc_codecs.c src/benc_tar.c src/benc_kem.c \
-       $(VENDOR)/kem.c $(VENDOR)/indcpa.c $(VENDOR)/polyvec.c $(VENDOR)/poly.c \
-       $(VENDOR)/ntt.c $(VENDOR)/reduce.c $(VENDOR)/cbd.c $(VENDOR)/verify.c \
-       $(VENDOR)/fips202.c $(VENDOR)/symmetric-shake.c $(VENDOR)/randombytes.c
+SRCS = src/benc.c src/benc_api.c src/benc_crypto.c src/benc_codecs.c src/benc_tar.c \
+       src/benc_mlkem.c src/benc_mlkem_all.c src/benc_stream.c
 
 OBJS = $(patsubst %.c,$(BUILD_DIR)/%.o,$(SRCS))
 
-INCLUDES = -Iinclude -Iinclude/benc -Isrc
+INCLUDES = -Iinclude -Iinclude/benc -Isrc -I$(MLKEM_VENDOR) -I$(MLKEM_VENDOR)/src
 
 LIBRARY := $(DIST_DIR)/libbenc.a
 

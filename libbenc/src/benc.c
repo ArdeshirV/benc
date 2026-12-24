@@ -52,15 +52,30 @@
 #include "benc/benc_platform.h"
 #include "benc/benc_codecs.h"
 #include "benc/benc_tar.h"
-#include "benc/benc_kem.h"
+#include "benc/benc_mlkem.h"
+#include "benc/benc_stream.h"
+#include "benc/benc.h"
+#include "benc/benc_crypto.h"
+#include "benc/benc_version.h"
+
+#if BENC_WINDOWS
+#  include <io.h>
+#  include <fcntl.h>
+static void binmode_stdin(void)  { _setmode(_fileno(stdin), _O_BINARY); }
+static void binmode_stdout(void) { _setmode(_fileno(stdout), _O_BINARY); }
+#else
+static void binmode_stdin(void)  { }
+static void binmode_stdout(void) { }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* constants                                                           */
 /* ------------------------------------------------------------------ */
 
 #define BENC_NAME         "benc"
-#define BENC_VERSION      "1.9.5"
-#define BENC_FMT_VERSION  5u          /* what new containers are written as */
+#define BENC_FMT_VERSION  7u          /* what new containers are written as */
+#define BENC_FMT_V6       6u          /* previous binary container format */
+#define BENC_FMT_V5       5u          /* previous text container format (Kyber-768) */
 #define BENC_FMT_V4       4u          /* previous container format */
 #define BENC_FMT_LEGACY   1u          /* oldest container still readable    */
 
@@ -101,6 +116,14 @@
 #define BENC_MAC_NAME     "HMAC-SHA256"
 #define BENC_MAX_THREADS  1024
 
+static benc_mlkem_param_set mlkem_from_name(const char *s)
+{
+    if (strcmp(s, "ML-KEM-512") == 0) return BENC_MLKEM_512;
+    if (strcmp(s, "ML-KEM-768") == 0) return BENC_MLKEM_768;
+    if (strcmp(s, "ML-KEM-1024") == 0) return BENC_MLKEM_1024;
+    return 0;
+}
+
 /* Exit codes.  These are part of the command line contract: scripts branch
  * on them, so the numeric values must stay stable.  Keep README.md in sync. */
 enum {
@@ -122,7 +145,8 @@ enum {
  * status even when a failure is raised inside a helper that only returns
  * through `fail(); goto done;`. */
 static int g_exit;
-static uint8_t g_kem_ss[BENC_KEM_SHARED_SECRET_LEN];
+static volatile sig_atomic_t g_cancel;
+static uint8_t g_kem_ss[BENC_MLKEM_MAX_SHARED_SECRET_LEN];
 static size_t g_kem_ss_len = 0;
 
 /* Compression identifiers.  The order is part of the container: only the
@@ -560,458 +584,73 @@ static void progress_set(progress *p, uint64_t done)
 }
 
 /* ------------------------------------------------------------------ */
-/* SHA-256, HMAC-SHA256, PBKDF2                                        */
+/* SHA-256, HMAC-SHA256, PBKDF2, HKDF                                  */
 /* ------------------------------------------------------------------ */
+/* Canonical implementations live in benc_crypto.c; the CLI uses thin
+ * wrappers so both the CLI and the public API share one codebase. */
 
-static const uint32_t sha256_k[64] = {
-    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu,
-    0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u,
-    0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u,
-    0xc19bf174u, 0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
-    0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau, 0x983e5152u,
-    0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u,
-    0x06ca6351u, 0x14292967u, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu,
-    0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u,
-    0xd6990624u, 0xf40e3585u, 0x106aa070u, 0x19a4c116u, 0x1e376c08u,
-    0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
-    0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
-    0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
-};
+typedef benc_sha256_ctx sha256_ctx;
+typedef benc_hmac_ctx hmac_ctx;
 
-static const uint32_t sha256_iv[8] = {
-    0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
-    0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
-};
+static void sha256_init(sha256_ctx *c) { benc_sha256_init(c); }
+static void sha256_update(sha256_ctx *c, const void *d, size_t n) { benc_sha256_update(c, d, n); }
+static void sha256_final(sha256_ctx *c, uint8_t out[32]) { benc_sha256_final(c, out); }
 
-#define ROR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
-#define SH_CH(x, y, z)  ((z) ^ ((x) & ((y) ^ (z))))
-#define SH_MAJ(x, y, z) (((x) & (y)) | ((z) & ((x) | (y))))
-#define SH_S0(x) (ROR32(x, 2) ^ ROR32(x, 13) ^ ROR32(x, 22))
-#define SH_S1(x) (ROR32(x, 6) ^ ROR32(x, 11) ^ ROR32(x, 25))
-#define SH_s0(x) (ROR32(x, 7) ^ ROR32(x, 18) ^ ((x) >> 3))
-#define SH_s1(x) (ROR32(x, 17) ^ ROR32(x, 19) ^ ((x) >> 10))
+static void hmac_init(hmac_ctx *h, const uint8_t *k, size_t n) { benc_hmac_init(h, k, n); }
+static void hmac_update(hmac_ctx *h, const void *d, size_t n) { benc_hmac_update(h, d, n); }
+static void hmac_final(hmac_ctx *h, uint8_t out[32]) { benc_hmac_final(h, out); }
 
-#define SH_RND(a, b, c, d, e, f, g, h, i)                               \
-    do {                                                                 \
-        uint32_t t1_ = (h) + SH_S1(e) + SH_CH(e, f, g) + sha256_k[i] + w[i]; \
-        uint32_t t2_ = SH_S0(a) + SH_MAJ(a, b, c);                       \
-        (d) += t1_;                                                      \
-        (h) = t1_ + t2_;                                                 \
-    } while (0)
-
-/* one compression; blk holds the 16 big-endian message words */
-static void sha256_core(uint32_t st[8], const uint32_t blk[16])
-{
-    uint32_t w[64];
-    uint32_t a, b, c, d, e, f, g, h;
-    int i;
-
-    for (i = 0; i < 16; i++)
-        w[i] = blk[i];
-    for (i = 16; i < 64; i++)
-        w[i] = SH_s1(w[i - 2]) + w[i - 7] + SH_s0(w[i - 15]) + w[i - 16];
-
-    a = st[0]; b = st[1]; c = st[2]; d = st[3];
-    e = st[4]; f = st[5]; g = st[6]; h = st[7];
-    for (i = 0; i < 64; i += 8) {
-        SH_RND(a, b, c, d, e, f, g, h, i);
-        SH_RND(h, a, b, c, d, e, f, g, i + 1);
-        SH_RND(g, h, a, b, c, d, e, f, i + 2);
-        SH_RND(f, g, h, a, b, c, d, e, i + 3);
-        SH_RND(e, f, g, h, a, b, c, d, i + 4);
-        SH_RND(d, e, f, g, h, a, b, c, i + 5);
-        SH_RND(c, d, e, f, g, h, a, b, i + 6);
-        SH_RND(b, c, d, e, f, g, h, a, i + 7);
-    }
-    st[0] += a; st[1] += b; st[2] += c; st[3] += d;
-    st[4] += e; st[5] += f; st[6] += g; st[7] += h;
-    benc_wipe(w, sizeof w);
-}
-
-static uint32_t be32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
-}
-
-static void put_be32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
-static void sha256_block(uint32_t st[8], const uint8_t *p)
-{
-    uint32_t blk[16];
-    int i;
-
-    for (i = 0; i < 16; i++)
-        blk[i] = be32(p + 4 * i);
-    sha256_core(st, blk);
-}
-
-typedef struct {
-    uint32_t h[8];
-    uint64_t total;
-    uint8_t  buf[64];
-    size_t   blen;
-} sha256_ctx;
-
-static void sha256_init(sha256_ctx *c)
-{
-    memcpy(c->h, sha256_iv, sizeof c->h);
-    c->total = 0;
-    c->blen = 0;
-}
-
-static void sha256_update(sha256_ctx *c, const void *data, size_t len)
-{
-    const uint8_t *p = (const uint8_t *)data;
-
-    c->total += len;
-    if (c->blen) {
-        size_t take = 64 - c->blen;
-        if (take > len)
-            take = len;
-        memcpy(c->buf + c->blen, p, take);
-        c->blen += take;
-        p += take;
-        len -= take;
-        if (c->blen < 64)
-            return;
-        sha256_block(c->h, c->buf);
-        c->blen = 0;
-    }
-    while (len >= 64) {
-        sha256_block(c->h, p);
-        p += 64;
-        len -= 64;
-    }
-    if (len) {
-        memcpy(c->buf, p, len);
-        c->blen = len;
-    }
-}
-
-static void sha256_final(sha256_ctx *c, uint8_t out[32])
-{
-    uint64_t bits = c->total * 8u;
-    int i;
-
-    c->buf[c->blen++] = 0x80;
-    if (c->blen > 56) {
-        memset(c->buf + c->blen, 0, 64 - c->blen);
-        sha256_block(c->h, c->buf);
-        c->blen = 0;
-    }
-    memset(c->buf + c->blen, 0, 56 - c->blen);
-    for (i = 0; i < 8; i++)
-        c->buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
-    sha256_block(c->h, c->buf);
-    for (i = 0; i < 8; i++)
-        put_be32(out + 4 * i, c->h[i]);
-    benc_wipe(c, sizeof *c);
-}
-
-/* HMAC with both key-schedule states precomputed */
-typedef struct {
-    sha256_ctx in;
-    uint32_t   ost[8];
-} hmac_ctx;
-
-static void hmac_init(hmac_ctx *h, const uint8_t *key, size_t keylen)
-{
-    uint8_t k[64], pad[64];
-    size_t i;
-
-    memset(k, 0, sizeof k);
-    if (keylen > 64) {
-        sha256_ctx t;
-        sha256_init(&t);
-        sha256_update(&t, key, keylen);
-        sha256_final(&t, k);
-    } else if (keylen) {
-        memcpy(k, key, keylen);
-    }
-    for (i = 0; i < 64; i++)
-        pad[i] = (uint8_t)(k[i] ^ 0x36);
-    sha256_init(&h->in);
-    sha256_update(&h->in, pad, 64);
-    for (i = 0; i < 64; i++)
-        pad[i] = (uint8_t)(k[i] ^ 0x5c);
-    memcpy(h->ost, sha256_iv, sizeof h->ost);
-    sha256_block(h->ost, pad);
-    benc_wipe(k, sizeof k);
-    benc_wipe(pad, sizeof pad);
-}
-
-static void hmac_update(hmac_ctx *h, const void *data, size_t len)
-{
-    sha256_update(&h->in, data, len);
-}
-
-static void hmac_final(hmac_ctx *h, uint8_t out[32])
-{
-    uint8_t ih[32];
-    sha256_ctx o;
-
-    sha256_final(&h->in, ih);
-    memcpy(o.h, h->ost, sizeof o.h);
-    o.total = 64;
-    o.blen = 0;
-    sha256_update(&o, ih, 32);
-    sha256_final(&o, out);
-    benc_wipe(ih, sizeof ih);
-    benc_wipe(h, sizeof *h);
-}
-
-/* PBKDF2-HMAC-SHA256.  The per-iteration work is exactly two compression
- * calls on word arrays: no contexts, no byte conversion, no padding code. */
-static void pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
-                          const uint8_t *salt, size_t saltlen,
-                          unsigned long iters, uint8_t *out, size_t outlen,
-                          progress *pg)
-{
-    hmac_ctx base, h;
-    uint32_t blk[16], u[8], t[8], st[8];
-    uint8_t  tmp[32], ctr[4];
-    uint64_t total = (uint64_t)iters * ((outlen + 31) / 32), done = 0;
-    uint32_t block = 1;
-    size_t off = 0;
-    int k;
-
-    hmac_init(&base, pw, pwlen);
-    if (pg)
-        pg->total = total;
-
-    while (off < outlen) {
-        unsigned long it;
-        size_t take = outlen - off;
-
-        put_be32(ctr, block);
-        h = base;
-        hmac_update(&h, salt, saltlen);
-        hmac_update(&h, ctr, 4);
-        hmac_final(&h, tmp);
-        for (k = 0; k < 8; k++)
-            t[k] = u[k] = be32(tmp + 4 * k);
-
-        for (k = 8; k < 15; k++)
-            blk[k] = 0;
-        blk[8] = 0x80000000u;
-        blk[15] = (64u + 32u) * 8u;
-
-        for (it = 1; it < iters; it++) {
-            memcpy(blk, u, 32);
-            memcpy(st, base.in.h, 32);
-            sha256_core(st, blk);
-            memcpy(blk, st, 32);
-            memcpy(st, base.ost, 32);
-            sha256_core(st, blk);
-            for (k = 0; k < 8; k++) {
-                u[k] = st[k];
-                t[k] ^= st[k];
-            }
-            if (pg && (it & 127u) == 0)
-                progress_set(pg, done + it);
-        }
-        done += iters;
-
-        for (k = 0; k < 8; k++)
-            put_be32(tmp + 4 * k, t[k]);
-        if (take > 32)
-            take = 32;
-        memcpy(out + off, tmp, take);
-        off += take;
-        block++;
-    }
-    benc_wipe(&base, sizeof base);
-    benc_wipe(&h, sizeof h);
-    benc_wipe(blk, sizeof blk);
-    benc_wipe(u, sizeof u);
-    benc_wipe(t, sizeof t);
-    benc_wipe(st, sizeof st);
-    benc_wipe(tmp, sizeof tmp);
-}
-
-/* HKDF-SHA256 (RFC 5869).  Extract+Expand in one call:
- *   prk   = HMAC-SHA256(salt, ikm)
- *   okm   = HKDF-Expand(prk, info, okm_len)
- *
- * Returns 0 on success, -1 if okm_len > 255 * BENC_KEY_LEN.
- */
 static int hkdf_sha256(const uint8_t *ikm, size_t ikm_len,
                        const uint8_t *salt, size_t salt_len,
                        const uint8_t *info, size_t info_len,
                        uint8_t *okm, size_t okm_len)
 {
-    hmac_ctx base;
-    uint8_t prk[BENC_KEY_LEN];
-    uint8_t t[BENC_KEY_LEN];
-    size_t off = 0;
-    uint8_t counter = 1;
+    return benc_hkdf_sha256(ikm, ikm_len, salt, salt_len, info, info_len,
+                            okm, okm_len);
+}
 
-    if (okm_len > 255 * BENC_KEY_LEN)
-        return -1;
+static void pbkdf2_progress_adapter(void *ctx, uint64_t done, uint64_t total)
+{
+    progress *pg = (progress *)ctx;
 
-    /* Extract: prk = HMAC-SHA256(salt, ikm) */
-    hmac_init(&base, salt, salt_len);
-    hmac_update(&base, ikm, ikm_len);
-    hmac_final(&base, prk);
-
-    /* Expand: OKM = T(1) || T(2) || ... where
-     *   T(i) = HMAC-SHA256(prk, T(i-1) || info || INT(i)) */
-    while (off < okm_len) {
-        hmac_ctx h;
-        size_t take;
-
-        hmac_init(&h, prk, BENC_KEY_LEN);
-        if (off > 0)
-            hmac_update(&h, t, BENC_KEY_LEN);
-        hmac_update(&h, info, info_len);
-        hmac_update(&h, &counter, 1);
-        hmac_final(&h, t);
-
-        take = okm_len - off;
-        if (take > BENC_KEY_LEN)
-            take = BENC_KEY_LEN;
-        memcpy(okm + off, t, take);
-        off += take;
-        counter++;
+    if (pg->total == 0 && total > 0) {
+        pg->total = total;
+        if (ui_live)
+            progress_draw(pg);
+        pg->last = benc_now_ms();
     }
+    progress_set(pg, done);
+}
 
-    benc_wipe(prk, sizeof prk);
-    benc_wipe(t, sizeof t);
-    benc_wipe(&base, sizeof base);
-    return 0;
+static void pbkdf2_sha256(const uint8_t *pw, size_t pwlen,
+                          const uint8_t *salt, size_t saltlen,
+                          unsigned long iters, uint8_t *out, size_t outlen,
+                          progress *pg)
+{
+    benc_pbkdf2_sha256_progress(pw, pwlen, salt, saltlen, iters, out, outlen,
+                                pg ? pbkdf2_progress_adapter : NULL, pg);
 }
 
 static int ct_equal(const uint8_t *a, const uint8_t *b, size_t n)
 {
-    uint8_t d = 0;
-    size_t i;
-
-    for (i = 0; i < n; i++)
-        d |= (uint8_t)(a[i] ^ b[i]);
-    return d == 0;
+    return benc_ct_equal(a, b, n);
 }
 
 /* ------------------------------------------------------------------ */
-/* ChaCha20                                                            */
+/* ChaCha20 (single canonical implementation in benc_crypto.c)         */
 /* ------------------------------------------------------------------ */
 
-#define ROTL32(v, n) (((v) << (n)) | ((v) >> (32 - (n))))
-#define QR(a, b, c, d)                                  \
-    do {                                                \
-        a += b; d ^= a; d = ROTL32(d, 16);              \
-        c += d; b ^= c; b = ROTL32(b, 12);              \
-        a += b; d ^= a; d = ROTL32(d, 8);               \
-        c += d; b ^= c; b = ROTL32(b, 7);               \
-    } while (0)
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static void put_le32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static void chacha20_block(uint32_t out[16], const uint32_t in[16])
-{
-    uint32_t x0 = in[0], x1 = in[1], x2 = in[2], x3 = in[3];
-    uint32_t x4 = in[4], x5 = in[5], x6 = in[6], x7 = in[7];
-    uint32_t x8 = in[8], x9 = in[9], x10 = in[10], x11 = in[11];
-    uint32_t x12 = in[12], x13 = in[13], x14 = in[14], x15 = in[15];
-    int i;
-
-    for (i = 0; i < 10; i++) {
-        QR(x0, x4, x8,  x12);
-        QR(x1, x5, x9,  x13);
-        QR(x2, x6, x10, x14);
-        QR(x3, x7, x11, x15);
-        QR(x0, x5, x10, x15);
-        QR(x1, x6, x11, x12);
-        QR(x2, x7, x8,  x13);
-        QR(x3, x4, x9,  x14);
-    }
-    out[0] = x0 + in[0];   out[1] = x1 + in[1];   out[2] = x2 + in[2];
-    out[3] = x3 + in[3];   out[4] = x4 + in[4];   out[5] = x5 + in[5];
-    out[6] = x6 + in[6];   out[7] = x7 + in[7];   out[8] = x8 + in[8];
-    out[9] = x9 + in[9];   out[10] = x10 + in[10]; out[11] = x11 + in[11];
-    out[12] = x12 + in[12]; out[13] = x13 + in[13]; out[14] = x14 + in[14];
-    out[15] = x15 + in[15];
-}
-
-typedef struct {
-    uint32_t st[16];
-    uint8_t  ks[64];
-    size_t   pos;            /* 64 = keystream buffer empty */
-} chacha20_ctx;
+typedef benc_chacha20_ctx chacha20_ctx;
 
 static void chacha20_init(chacha20_ctx *c, const uint8_t key[32],
                           const uint8_t nonce[8])
 {
-    int i;
-
-    c->st[0] = 0x61707865u; c->st[1] = 0x3320646eu;
-    c->st[2] = 0x79622d32u; c->st[3] = 0x6b206574u;
-    for (i = 0; i < 8; i++)
-        c->st[4 + i] = le32(key + 4 * i);
-    c->st[12] = 0;
-    c->st[13] = 0;
-    c->st[14] = le32(nonce);
-    c->st[15] = le32(nonce + 4);
-    c->pos = 64;
-}
-
-static void chacha20_advance(chacha20_ctx *c)
-{
-    if (++c->st[12] == 0)
-        ++c->st[13];
+    benc_chacha20_init(c, key, nonce);
 }
 
 static void chacha20_xor(chacha20_ctx *c, uint8_t *d, size_t n)
 {
-    uint32_t x[16];
-    int i;
-
-    while (n && c->pos < 64) {
-        *d++ ^= c->ks[c->pos++];
-        n--;
-    }
-    while (n >= 64) {
-        chacha20_block(x, c->st);
-        chacha20_advance(c);
-        {
-            uint32_t block[16];
-            memcpy(block, d, 64);
-            for (i = 0; i < 16; i++)
-                block[i] ^= x[i];
-            memcpy(d, block, 64);
-        }
-        d += 64;
-        n -= 64;
-    }
-    if (n) {
-        chacha20_block(x, c->st);
-        chacha20_advance(c);
-        for (i = 0; i < 16; i++)
-            put_le32(c->ks + 4 * i, x[i]);
-        c->pos = 0;
-        while (n--)
-            *d++ ^= c->ks[c->pos++];
-    }
-    benc_wipe(x, sizeof x);
+    benc_chacha20_xor(c, d, n);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1440,10 +1079,10 @@ typedef struct {
     int      archive;       /* payload is a tar archive of a directory */
     /* Post-quantum fields (container format v5+) */
     int      mode;          /* 0=password, 1=pq-only, 2=hybrid */
-    int      kem_alg;       /* 0=none, 1=ml-kem-768 */
-    uint8_t  kem_pub_key[BENC_KEM_PUBLIC_KEY_LEN];
+    benc_mlkem_param_set kem_param_set;  /* 0 = none */
+    uint8_t  kem_pub_key[BENC_MLKEM_MAX_PUBLIC_KEY_LEN];
     size_t   kem_pub_key_len;
-    uint8_t  kem_ct[BENC_KEM_CIPHERTEXT_LEN];
+    uint8_t  kem_ct[BENC_MLKEM_MAX_CIPHERTEXT_LEN];
     size_t   kem_ct_len;
 } benc_header;
 
@@ -1451,8 +1090,8 @@ typedef struct {
     char salt[32], nonce[16], name[4 * ((BENC_MAX_NAME + 2) / 3) + 8];
     char iters[24], size[24], level[16], threads[16], input[8];
     char mode[16], kem[32];
-    char kem_pub_key[4 * ((BENC_KEM_PUBLIC_KEY_LEN + 2) / 3) + 8];
-    char kem_ct[4 * ((BENC_KEM_CIPHERTEXT_LEN + 2) / 3) + 8];
+    char kem_pub_key[4 * ((BENC_MLKEM_MAX_PUBLIC_KEY_LEN + 2) / 3) + 8];
+    char kem_ct[4 * ((BENC_MLKEM_MAX_CIPHERTEXT_LEN + 2) / 3) + 8];
 } hdr_text;
 
 static int header_encode(const benc_header *h, hdr_text *t)
@@ -1472,8 +1111,8 @@ static int header_encode(const benc_header *h, hdr_text *t)
         strcpy(t->mode, "pq");
     else
         strcpy(t->mode, "hybrid");
-    if (h->kem_alg == 1)
-        strcpy(t->kem, "ml-kem-768");
+    if (h->kem_param_set)
+        strncpy(t->kem, benc_mlkem_name(h->kem_param_set), sizeof t->kem - 1);
     else
         strcpy(t->kem, "none");
     if (h->kem_pub_key_len > 0)
@@ -1671,7 +1310,7 @@ static int parse_header(FILE *fp, benc_header *h)
         switch (bit) {
         case SEEN_VERSION:
             if (dec_to_u64(val, &v) || v < BENC_FMT_LEGACY ||
-                v > 6u)
+                v > BENC_FMT_VERSION)
                 return failc(RC_UNSUPPORTED, "unsupported container version");
             h->version = (unsigned)v;
             break;
@@ -1759,17 +1398,23 @@ static int parse_header(FILE *fp, benc_header *h)
                 return failc(RC_UNSUPPORTED, "unknown output mode '%s'", val);
             break;
         case SEEN_KEM:
-            if (strcmp(val, "none") == 0)
-                h->kem_alg = 0;
-            else if (strcmp(val, "ml-kem-768") == 0)
-                h->kem_alg = 1;
-            else
+            if (strcmp(val, "none") == 0) {
+                h->kem_param_set = 0;
+            } else if (strcmp(val, "ML-KEM-512") == 0 ||
+                       strcmp(val, "ML-KEM-768") == 0 ||
+                       strcmp(val, "ML-KEM-1024") == 0) {
+                h->kem_param_set = mlkem_from_name(val);
+            } else if (strcmp(val, "ml-kem-768") == 0) {
+                return failc(RC_UNSUPPORTED,
+                             "legacy Kyber-768 container is not supported");
+            } else {
                 return failc(RC_UNSUPPORTED, "unsupported KEM '%s'", val);
+            }
             break;
         case SEEN_KEM_PUB_KEY: {
             size_t n;
             if (b64_decode_buf(val, h->kem_pub_key, sizeof h->kem_pub_key, &n) ||
-                n > BENC_KEM_PUBLIC_KEY_LEN)
+                n > sizeof h->kem_pub_key)
                 return failc(RC_FORMAT, "invalid KEM public key");
             h->kem_pub_key_len = n;
             break;
@@ -1777,7 +1422,7 @@ static int parse_header(FILE *fp, benc_header *h)
         case SEEN_KEM_CT: {
             size_t n;
             if (b64_decode_buf(val, h->kem_ct, sizeof h->kem_ct, &n) ||
-                n > BENC_KEM_CIPHERTEXT_LEN)
+                n > sizeof h->kem_ct)
                 return failc(RC_FORMAT, "invalid KEM ciphertext");
             h->kem_ct_len = n;
             break;
@@ -1788,7 +1433,7 @@ static int parse_header(FILE *fp, benc_header *h)
         return failc(RC_FORMAT, "incomplete header");
     if (h->version > BENC_FMT_LEGACY) {
         unsigned long required = SEEN_V4_REQUIRED;
-        if (h->version >= BENC_FMT_VERSION)
+        if (h->version >= BENC_FMT_V5)
             required |= SEEN_V5_REQUIRED;
         if ((seen & required) != required)
             return failc(RC_FORMAT, "incomplete header");
@@ -2042,7 +1687,7 @@ static int stream_size(FILE *fp, uint64_t *size)
     return 0;
 }
 
-#if BENC_POSIX
+#if BENC_POSIX || BENC_WINDOWS
 static int copy_file(const char *from, const char *to)
 {
     FILE *in = fopen(from, "rb");
@@ -2154,6 +1799,8 @@ static char *default_decrypt_output(const char *in)
         return xstrdup_cat(in, n - 4, "");
     if (n > 5 && ci_equal(in + n - 5, ".benc"))
         return xstrdup_cat(in, n - 5, "");
+    if (n > 3 && ci_equal(in + n - 3, ".v8"))
+        return xstrdup_cat(in, n - 3, "");
     return xstrdup_cat(in, n, ".dec");
 }
 
@@ -2250,6 +1897,7 @@ static volatile int g_tio_saved;
 static void on_signal(int sig)
 {
     char out[UI_MAXW + 4];
+    g_cancel = 1;
     int n = ui_len, i, p = 0;
 
 #if BENC_POSIX
@@ -2315,6 +1963,7 @@ typedef struct {
     int force, use_header_name, no_name, quiet;
     int binout;                  /* --binout: write a tight binary container */
     int binout_explicit;          /* --binout was given explicitly */
+    int textout_explicit;         /* --textout was given explicitly */
     int compress;                /* COMP_* */
     int level;                   /* -1 = the codec default */
     long threads;                /* 0 = all cores / backend default */
@@ -2323,7 +1972,10 @@ typedef struct {
     const char *kem_pub_key;    /* path to KEM public key file (encrypt) */
     const char *kem_secret_key; /* path to KEM secret key file (decrypt) */
     int keygen;                 /* --keygen flag */
+    benc_mlkem_param_set keygen_ps; /* --keygen-512/768/1024 */
     const char *keygen_output;  /* output path for --keygen */
+    int stream;                  /* --stream: segmented v8 streaming */
+    uint64_t chunk;              /* --chunk N (bytes, 4 KiB..16 MiB) */
 } opts;
 
 /* read one key press without echo; -1 on EOF */
@@ -2613,22 +2265,32 @@ static char *stage_path(const char *fname, const char *tag)
     return p;
 }
 
-/* Progress callback shared by the native codecs and the tar packer: adopt a
- * byte total the first time it is known, then feed the common bar. */
-static void stage_progress_cb(unsigned long long done, unsigned long long total,
-                              void *ctx)
+/* Progress callback shared by the native codecs: adopt a
+ * byte total the first time it is known, then feed the common bar.
+ * Return non-zero to cancel. */
+static int stage_progress_cb(uint64_t done, uint64_t total, void *ctx)
 {
     progress *pg = (progress *)ctx;
 
     if (pg->total == 0 && total > 0) {
-        pg->total = (uint64_t)total;
+        pg->total = total;
         if (ui_live)
             progress_draw(pg);
         pg->last = benc_now_ms();
     }
-    progress_set(pg, (uint64_t)done);
+    progress_set(pg, done);
     if (pg->total && done >= pg->total)
         progress_set(pg, pg->total);
+    return 0;
+}
+
+/* Tar progress callback: new signature (matches benc_tar_progress_fn). */
+static int stage_progress_cb_tar(uint64_t done, uint64_t total, void *ctx)
+{
+    (void)done;
+    (void)total;
+    (void)ctx;
+    return 0;
 }
 
 /* Run the in-process compression backend.  decode=0 compresses src -> dst,
@@ -2769,6 +2431,46 @@ static int copy_tree(const char *src, const char *dst)
     }
     closedir(d);
     return 0;
+#elif BENC_WINDOWS
+    {
+        char pattern[4096];
+        char sp[4096], dp[4096];
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        DWORD a;
+
+        if (GetFileAttributesA(dst) == INVALID_FILE_ATTRIBUTES) {
+            if (!CreateDirectoryA(dst, NULL))
+                return -1;
+        } else {
+            a = GetFileAttributesA(dst);
+            if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+                return -1;
+        }
+        if (snprintf(pattern, sizeof pattern, "%s\\*", src) >= (int)sizeof pattern)
+            return -1;
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            return -1;
+        do {
+            if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+                continue;
+            if (snprintf(sp, sizeof sp, "%s\\%s", src, fd.cFileName) >= (int)sizeof sp ||
+                snprintf(dp, sizeof dp, "%s\\%s", dst, fd.cFileName) >= (int)sizeof dp) {
+                FindClose(h);
+                return -1;
+            }
+            a = GetFileAttributesA(sp);
+            if (a == INVALID_FILE_ATTRIBUTES) { FindClose(h); return -1; }
+            if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                if (copy_tree(sp, dp) != 0) { FindClose(h); return -1; }
+            } else if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (copy_file(sp, dp) != 0) { FindClose(h); return -1; }
+            }
+        } while (FindNextFileA(h, &fd) != 0);
+        FindClose(h);
+        return 0;
+    }
 #else
     (void)src; (void)dst;
     return -1;
@@ -2914,13 +2616,17 @@ static int stage_payload(const char *in_path, const char *out_path,
             return -1;
         }
         progress_begin(&pg, "Packing", 0, 1);
-        int mrc = make_tar(dirbuf, namebuf, staged[0], stage_progress_cb, &pg);
+        int mrc = make_tar(dirbuf, namebuf, staged[0], stage_progress_cb_tar, &pg);
         if (mrc) {
             progress_finish(&pg);
             remove(staged[0]);
             free(staged[0]);
             staged[0] = NULL;
+#if BENC_POSIX
             failc(RC_CODEC, "cannot pack directory '%s'", in_path);
+#else
+            failc(RC_CODEC, "directory archives are not supported on this platform ('%s')", in_path);
+#endif
             return -1;
         }
         progress_finish(&pg);
@@ -2953,6 +2659,84 @@ static int stage_payload(const char *in_path, const char *out_path,
         }
         *src = staged[1];
     }
+    return 0;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* FIPS 203 ML-KEM key file helpers                                    */
+/* ------------------------------------------------------------------ */
+
+static benc_mlkem_param_set mlkem_param_for_public_key_len(size_t len);
+static benc_mlkem_param_set mlkem_param_for_secret_key_len(size_t len);
+
+/* Load raw key bytes from a binary (exact length) or base64 text file.
+ * Returns 0 on success. */
+static int mlkem_load_key(const char *path, uint8_t *buf, size_t cap, size_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    long sz;
+    size_t nread;
+
+    if (!f)
+        return -1;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+    sz = ftell(f);
+    if (sz < 0) { fclose(f); return -1; }
+    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+    if ((size_t)sz <= cap &&
+        (mlkem_param_for_public_key_len((size_t)sz) ||
+         mlkem_param_for_secret_key_len((size_t)sz))) {
+        nread = fread(buf, 1, (size_t)sz, f);
+        fclose(f);
+        if (nread != (size_t)sz)
+            return -1;
+        *out_len = nread;
+        return 0;
+    }
+    fclose(f);
+    /* base64 text */
+    {
+        char *txt;
+        size_t n = 0;
+        f = fopen(path, "rb");
+        if (!f)
+            return -1;
+        if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+        sz = ftell(f);
+        if (sz < 0) { fclose(f); return -1; }
+        if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return -1; }
+        txt = (char *)malloc((size_t)sz + 1);
+        if (!txt) { fclose(f); return -1; }
+        if (fread(txt, 1, (size_t)sz, f) != (size_t)sz) { free(txt); fclose(f); return -1; }
+        txt[sz] = '\0';
+        fclose(f);
+        while (sz > 0 && (txt[sz-1] == '\n' || txt[sz-1] == '\r' ||
+                          txt[sz-1] == ' ' || txt[sz-1] == '\t'))
+            txt[--sz] = '\0';
+        if (b64_decode_buf(txt, buf, cap, &n) == 0 && n > 0) {
+            free(txt);
+            *out_len = n;
+            return 0;
+        }
+        free(txt);
+    }
+    return -1;
+}
+
+static benc_mlkem_param_set mlkem_param_for_public_key_len(size_t len)
+{
+    if (len == BENC_MLKEM_512_PUBLIC_KEY_LEN) return BENC_MLKEM_512;
+    if (len == BENC_MLKEM_768_PUBLIC_KEY_LEN) return BENC_MLKEM_768;
+    if (len == BENC_MLKEM_1024_PUBLIC_KEY_LEN) return BENC_MLKEM_1024;
+    return 0;
+}
+
+static benc_mlkem_param_set mlkem_param_for_secret_key_len(size_t len)
+{
+    if (len == BENC_MLKEM_512_SECRET_KEY_LEN) return BENC_MLKEM_512;
+    if (len == BENC_MLKEM_768_SECRET_KEY_LEN) return BENC_MLKEM_768;
+    if (len == BENC_MLKEM_1024_SECRET_KEY_LEN) return BENC_MLKEM_1024;
     return 0;
 }
 
@@ -3028,7 +2812,7 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
         failc_errno(RC_INPUT, "cannot open input", src);
         goto done;
     }
-    h.version = o->binout ? 6u : 5u;  /* v6 binary, v5 text */
+    h.version = o->binout ? BENC_FMT_VERSION : BENC_FMT_VERSION;  /* v7 for text and binary */
     h.comp = comp;
     h.level = level;
     h.threads = threads;
@@ -3046,54 +2830,29 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
 
     h.mode = o->kem_pub_key ? (o->kem_mode ? o->kem_mode : 1) : 0;
     if (o->kem_pub_key) {
-        FILE *kf = fopen(o->kem_pub_key, "rb");
-        uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN];
-        size_t pklen = 0, nread;
-        benc_kem *kem = benc_kem_new("ml-kem-768");
-        uint8_t ct[BENC_KEM_CIPHERTEXT_LEN], ss[BENC_KEM_SHARED_SECRET_LEN];
-        size_t ctlen, sslen;
-        if (!kf || !kem) {
-            if (kf) fclose(kf);
-            if (kem) benc_kem_free(kem);
-            return failc(RC_INPUT, "cannot open KEM public key");
-        }
-        /* detect text (base64) vs binary key */
-        fseek(kf, 0, SEEK_END);
-        long ksize = ftell(kf);
-        fseek(kf, 0, SEEK_SET);
-        if (ksize == (long)sizeof pk) {
-            nread = fread(pk, 1, sizeof pk, kf);
-            pklen = nread;
-        } else {
-            /* text: read all, base64 decode */
-            char *buf = malloc(ksize + 1);
-            if (fread(buf, 1, ksize, kf) != (size_t)ksize) { free(buf); fclose(kf); return failc(RC_INPUT, "cannot read key file"); }
-            buf[ksize] = '\0';
-            /* strip trailing whitespace/newlines */
-            while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
-                buf[--ksize] = '\0';
-            size_t n;
-            if (b64_decode_buf(buf, pk, sizeof pk, &n) == 0 && n == sizeof pk)
-                pklen = n;
-            else
-                pklen = 0;
-            free(buf);
-        }
-        fclose(kf);
-        h.kem_alg = 1;
+        uint8_t pk[BENC_MLKEM_MAX_PUBLIC_KEY_LEN];
+        uint8_t ct[BENC_MLKEM_MAX_CIPHERTEXT_LEN], ss[BENC_MLKEM_MAX_SHARED_SECRET_LEN];
+        size_t pklen = 0, ctlen = 0, sslen = 0;
+        benc_mlkem_param_set ps;
+
+        if (mlkem_load_key(o->kem_pub_key, pk, sizeof pk, &pklen) != 0)
+            return failc(RC_INPUT, "cannot read ML-KEM public key");
+        ps = mlkem_param_for_public_key_len(pklen);
+        if (!ps)
+            return failc(RC_FORMAT, "invalid ML-KEM public key size");
+        if (benc_mlkem_check_public_key(ps, pk, pklen) != BENC_OK)
+            return failc(RC_FORMAT, "invalid ML-KEM public key encoding");
+        h.kem_param_set = ps;
         memcpy(h.kem_pub_key, pk, pklen);
         h.kem_pub_key_len = pklen;
-        if (benc_kem_encapsulate(kem, ct, &ctlen, ss, &sslen, pk, pklen)) {
-            benc_kem_free(kem);
-            return failc(RC_ERR, "KEM encapsulation failed");
-        }
+        if (benc_mlkem_encapsulate(ps, pk, pklen, ct, sizeof ct, &ctlen,
+                                   ss, sizeof ss, &sslen) != BENC_OK)
+            return failc(RC_ERR, "ML-KEM encapsulation failed");
         memcpy(h.kem_ct, ct, ctlen);
         h.kem_ct_len = ctlen;
-        /* store ss temporarily in a static-ish way: derive later. We'll pass ss via a global. */
-        /* Use a file-scope buffer */
         memcpy(g_kem_ss, ss, sslen);
         g_kem_ss_len = sslen;
-        benc_kem_free(kem);
+        benc_wipe(ss, sizeof ss);
     }
 
     if (benc_random(h.salt, sizeof h.salt) || benc_random(h.nonce, sizeof h.nonce)) {
@@ -3129,7 +2888,7 @@ static int cmd_encrypt(const char *in_path, const char *out_path, const opts *o)
         b64len = strlen(b64canon);
         uint8_t hdr[4 + 1 + 4];
         hdr[0] = 'B'; hdr[1] = 'E'; hdr[2] = 'N'; hdr[3] = 'C';
-        hdr[4] = 6;
+        hdr[4] = (uint8_t)BENC_FMT_VERSION;
         hdr[5] = (uint8_t)((b64len >> 24) & 0xFF);
         hdr[6] = (uint8_t)((b64len >> 16) & 0xFF);
         hdr[7] = (uint8_t)((b64len >> 8) & 0xFF);
@@ -3322,6 +3081,115 @@ static int verify_bin(FILE *in, const char *canon, size_t clen,
     return verify_auth(&mac, &ver, &pg, cipher_len);
 }
 
+#if BENC_POSIX
+static int recursive_remove(const char *path)
+{
+    DIR *d;
+    struct dirent *ent;
+    struct stat st;
+    char child[4096];
+    int rc = 0;
+
+    if (lstat(path, &st) != 0)
+        return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode))
+        return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
+
+    d = opendir(path);
+    if (!d)
+        return -1;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        if (snprintf(child, sizeof child, "%s/%s", path, ent->d_name) >= (int)sizeof child) {
+            rc = -1;
+            break;
+        }
+        if (recursive_remove(child) != 0) {
+            rc = -1;
+            break;
+        }
+    }
+    closedir(d);
+    if (rc == 0 && rmdir(path) != 0 && errno != ENOENT)
+        rc = -1;
+    return rc;
+}
+#elif BENC_WINDOWS
+static int recursive_remove(const char *path)
+{
+    char pattern[4096];
+    char child[4096];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    DWORD a;
+    DWORD last = 0;
+    int rc = 0;
+    int done = 0;
+
+    a = GetFileAttributesA(path);
+    if (a == INVALID_FILE_ATTRIBUTES)
+        return errno == ENOENT ? 0 : -1;
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY))
+        return DeleteFileA(path) ? 0 : -1;
+
+    if (snprintf(pattern, sizeof pattern, "%s\\*", path) >= (int)sizeof pattern)
+        return -1;
+    h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0)
+            continue;
+        if (snprintf(child, sizeof child, "%s\\%s", path, fd.cFileName) >= (int)sizeof child) {
+            rc = -1;
+            done = 1;
+            break;
+        }
+        a = GetFileAttributesA(child);
+        if (a == INVALID_FILE_ATTRIBUTES) {
+            rc = -1;
+            done = 1;
+            break;
+        }
+        if ((a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            SetFileAttributesA(child, FILE_ATTRIBUTE_NORMAL);
+            if (recursive_remove(child) != 0) {
+                rc = -1;
+                done = 1;
+                break;
+            }
+        } else {
+            SetFileAttributesA(child, FILE_ATTRIBUTE_NORMAL);
+            if ((a & FILE_ATTRIBUTE_REPARSE_POINT) && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (!RemoveDirectoryA(child) && !DeleteFileA(child)) {
+                    rc = -1;
+                    done = 1;
+                    break;
+                }
+            } else if (!DeleteFileA(child)) {
+                rc = -1;
+                done = 1;
+                break;
+            }
+        }
+    } while (!done && FindNextFileA(h, &fd) != 0);
+    if (rc == 0 && !done)
+        last = GetLastError();
+    FindClose(h);
+    if (rc == 0 && !done && last != ERROR_NO_MORE_FILES)
+        rc = -1;
+    if (rc == 0 && !RemoveDirectoryA(path))
+        rc = -1;
+    return rc;
+}
+#else
+static int recursive_remove(const char *path)
+{
+    return remove(path) == 0 || errno == ENOENT ? 0 : -1;
+}
+#endif
+
 static int decrypt_unpack_archive(const char *tar, const char *in_path,
                                   const char *out_path, const benc_header *h,
                                   const opts *o, unsigned long t0,
@@ -3343,7 +3211,7 @@ static int decrypt_unpack_archive(const char *tar, const char *in_path,
     if (make_directory(xdir))
         goto out;
     progress_begin(&pg, "Unpacking", 0, 1);
-    if (extract_tar(tar, xdir, stage_progress_cb, &pg)) {
+    if (extract_tar(tar, xdir, stage_progress_cb_tar, &pg)) {
         progress_finish(&pg);
         failc(RC_CODEC, "cannot unpack directory archive");
         goto out;
@@ -3364,29 +3232,19 @@ static int decrypt_unpack_archive(const char *tar, const char *in_path,
     sprintf(childp, "%s/%s", xdir, child);
     if (copy_tree(childp, out_path) != 0) {
         free(childp);
+        recursive_remove(xdir);
         free(xdir);
         failc_errno(RC_OUTPUT, "cannot create output", out_path);
         return -1;
     }
     free(childp);
-#if BENC_POSIX
-    {
-        char rmcmd[8192];
-        int r;
-        snprintf(rmcmd, sizeof rmcmd, "rm -rf '%s'", xdir);
-        r = system(rmcmd);
-        (void)r;
-    }
-#elif BENC_WINDOWS
-    _rmdir(xdir);
-#else
-    remove(xdir);
-#endif
+    recursive_remove(xdir);
     free(xdir);
     report_result(o, "Extracted", in_path, out_path, cipher_len, t0, "");
     return 0;
 
 out:
+    recursive_remove(xdir);
     free(xdir);
     return -1;
 }
@@ -3434,7 +3292,7 @@ static int parse_canonical(const char *s, benc_header *h)
         ver_s[0] = '\0';
         memcpy(ver_s, fields[1], flen[1]);
         ver_s[flen[1]] = '\0';
-        if (dec_to_u64(ver_s, &v) || v < BENC_FMT_LEGACY || v > 6u)
+        if (dec_to_u64(ver_s, &v) || v < BENC_FMT_LEGACY || v > BENC_FMT_VERSION)
             return -1;
         h->version = (unsigned)v;
     }
@@ -3513,8 +3371,8 @@ static int parse_canonical(const char *s, benc_header *h)
             h->size = v;
             h->size_known = 1;
         }
-        if (h->version >= BENC_FMT_VERSION) {
-            /* v5 fields: ...|size|mode|kem|kem-public-key|kem-ciphertext */
+        if (h->version >= BENC_FMT_V5) {
+            /* v5+ fields: ...|size|mode|kem|kem-public-key|kem-ciphertext */
             size_t n;
             if (ntok < 18)
                 return -1;
@@ -3530,16 +3388,18 @@ static int parse_canonical(const char *s, benc_header *h)
             seen |= SEEN_MODE;
             if (seen & SEEN_KEM) return -1;
             if (strcmp(fields[15], "none") == 0)
-                h->kem_alg = 0;
-            else if (strcmp(fields[15], "ml-kem-768") == 0)
-                h->kem_alg = 1;
+                h->kem_param_set = 0;
+            else if (strcmp(fields[15], "ML-KEM-512") == 0 ||
+                     strcmp(fields[15], "ML-KEM-768") == 0 ||
+                     strcmp(fields[15], "ML-KEM-1024") == 0)
+                h->kem_param_set = mlkem_from_name(fields[15]);
             else
                 return -1;
             seen |= SEEN_KEM;
             if (fields[16][0] != '\0') {
                 if (b64_decode_buf(fields[16], h->kem_pub_key,
                                    sizeof h->kem_pub_key, &n) ||
-                    n > BENC_KEM_PUBLIC_KEY_LEN)
+                    n > sizeof h->kem_pub_key)
                     return -1;
                 h->kem_pub_key_len = n;
                 seen |= SEEN_KEM_PUB_KEY;
@@ -3547,7 +3407,7 @@ static int parse_canonical(const char *s, benc_header *h)
             if (fields[17][0] != '\0') {
                 if (b64_decode_buf(fields[17], h->kem_ct,
                                    sizeof h->kem_ct, &n) ||
-                    n > BENC_KEM_CIPHERTEXT_LEN)
+                    n > sizeof h->kem_ct)
                     return -1;
                 h->kem_ct_len = n;
                 seen |= SEEN_KEM_CT;
@@ -3725,45 +3585,25 @@ static int cmd_decrypt(const char *in_path, const char *out_path, const opts *o)
     }
 
     if (o->kem_secret_key) {
-        FILE *kf = fopen(o->kem_secret_key, "rb");
-        uint8_t sk[BENC_KEM_SECRET_KEY_LEN];
-        size_t sklen, nread;
-        benc_kem *kem = benc_kem_new("ml-kem-768");
-        uint8_t ss[BENC_KEM_SHARED_SECRET_LEN];
-        size_t sslen;
-        if (!kf || !kem) {
-            if (kf) fclose(kf);
-            if (kem) benc_kem_free(kem);
-            return failc(RC_INPUT, "cannot open KEM secret key");
-        }
-        fseek(kf, 0, SEEK_END);
-        long ksize = ftell(kf);
-        fseek(kf, 0, SEEK_SET);
-        if (ksize == (long)sizeof sk) {
-            nread = fread(sk, 1, sizeof sk, kf);
-            sklen = nread;
-        } else {
-            char *buf = malloc(ksize + 1);
-            if (fread(buf, 1, ksize, kf) != (size_t)ksize) { free(buf); fclose(kf); return failc(RC_INPUT, "cannot read key file"); }
-            buf[ksize] = '\0';
-            while (ksize > 0 && (buf[ksize-1]=='\n' || buf[ksize-1]=='\r' || buf[ksize-1]==' ' || buf[ksize-1]=='\t'))
-                buf[--ksize] = '\0';
-            size_t n;
-            if (b64_decode_buf(buf, sk, sizeof sk, &n) == 0 && n == sizeof sk)
-                sklen = n;
-            else
-                sklen = 0;
-            free(buf);
-        }
-        fclose(kf);
+        uint8_t sk[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+        uint8_t ss[BENC_MLKEM_MAX_SHARED_SECRET_LEN];
+        size_t sklen = 0, sslen = 0;
+        benc_mlkem_param_set ps;
 
-        if (benc_kem_decapsulate(kem, ss, &sslen, h.kem_ct, h.kem_ct_len, sk, sklen)) {
-            benc_kem_free(kem);
+        if (mlkem_load_key(o->kem_secret_key, sk, sizeof sk, &sklen) != 0)
+            return failc(RC_INPUT, "cannot read ML-KEM secret key");
+        ps = mlkem_param_for_secret_key_len(sklen);
+        if (!ps || ps != h.kem_param_set)
+            return failc(RC_INPUT, "wrong ML-KEM key size for this container");
+        if (benc_mlkem_check_secret_key(ps, sk, sklen) != BENC_OK)
+            return failc(RC_AUTH, "invalid ML-KEM secret key encoding");
+        if (benc_mlkem_decapsulate(ps, h.kem_ct, h.kem_ct_len, sk, sklen,
+                                   ss, sizeof ss, &sslen) != BENC_OK)
             return failc(RC_AUTH, "wrong key, or the file has been modified");
-        }
         memcpy(g_kem_ss, ss, sslen);
         g_kem_ss_len = sslen;
-        benc_kem_free(kem);
+        benc_wipe(ss, sizeof ss);
+        benc_wipe(sk, sizeof sk);
 
         if (h.mode == 2) {
             int pr = get_password(o, pw, sizeof pw, 0, lead, &inter);
@@ -3954,6 +3794,49 @@ done:
 /* info                                                                */
 /* ------------------------------------------------------------------ */
 
+/* Minimal v8 stream-header summary for `benc info`. */
+static int cmd_info_stream(FILE *in, const char *path)
+{
+    char line[8192];
+    char *f[20];
+    size_t fl[20];
+    int nf = 0, i;
+    size_t n = 0;
+    char c;
+    (void)path;
+
+    while (n + 1 < sizeof line && fread(&c, 1, 1, in) == 1) {
+        line[n++] = c;
+        if (c == '\n')
+            break;
+    }
+    line[n] = '\0';
+    if (n < 2) return failc(RC_FORMAT, "stream header missing");
+    line[n - 1] = '\0';
+    {
+        size_t st = 0;
+        for (i = 0; i <= (int)(n - 1); i++) {
+            char ch = line[i];
+            if (ch == '|' || ch == '\0') {
+                if (nf >= 20) return failc(RC_FORMAT, "stream header too long");
+                f[nf] = line + st; fl[nf] = (size_t)i - st; nf++; st = (size_t)i + 1;
+            }
+        }
+    }
+    if (nf != 17) return failc(RC_FORMAT, "invalid stream header");
+    printf("Format:          benc stream v8 (segmented)\n");
+    printf("KDF:             %.*s\n", (int)fl[2], f[2]);
+    printf("Iterations:      %.*s\n", (int)fl[3], f[3]);
+    printf("Cipher:          %.*s\n", (int)fl[4], f[4]);
+    printf("MAC:             %.*s\n", (int)fl[5], f[5]);
+    printf("Compression:     %.*s (level %.*s)\n", (int)fl[6], f[6], (int)fl[7], f[7]);
+    printf("Mode:            %.*s\n", (int)fl[9], f[9]);
+    printf("KEM:             %.*s\n", (int)fl[10], f[10]);
+    printf("Chunk size:      %.*s bytes\n", (int)fl[11], f[11]);
+    printf("Size:            %.*s\n", (int)fl[14], f[14] ? f[14] : "-");
+    return RC_OK;
+}
+
 static int cmd_info(const char *path)
 {
     FILE *in = fopen(path, "rb");
@@ -3968,6 +3851,14 @@ static int cmd_info(const char *path)
     {
         char head[8];
         size_t hn = fread(head, 1, sizeof head, in);
+        if (hn >= 7 && memcmp(head, "benc|8|", 7) == 0) {
+            benc_fseek(in, 0, SEEK_SET);
+            {
+                int irc = cmd_info_stream(in, path);
+                fclose(in);
+                return irc;
+            }
+        }
         if (hn >= 4 && memcmp(head, "BENC", 4) == 0) {
             bin = 1;
             benc_fseek(in, 0, SEEK_SET);
@@ -4038,6 +3929,19 @@ static int cmd_info(const char *path)
     printf("KDF:             %s, %s iterations\n", BENC_KDF_NAME, num);
     printf("Cipher:          %s\n", BENC_CIPHER_NAME);
     printf("MAC:             %s\n", BENC_MAC_NAME);
+    if (h.version >= BENC_FMT_V5) {
+        printf("Mode:            %s\n",
+               h.mode == 0 ? "password" : (h.mode == 1 ? "pq" : "hybrid"));
+        if (h.kem_param_set) {
+            char fp[17];
+            printf("KEM:             %s\n", benc_mlkem_name(h.kem_param_set));
+            if (benc_mlkem_fingerprint(h.kem_pub_key, h.kem_pub_key_len, fp) == BENC_OK)
+                printf("KEM pubkey fp:   %s\n", fp);
+            printf("KEM ciphertext:  %lu bytes\n", (unsigned long)h.kem_ct_len);
+        } else {
+            printf("KEM:             none\n");
+        }
+    }
     printf("Compression:     %s\n", comp_specs[h.comp].name);
     if (h.version > BENC_FMT_LEGACY) {
         printf("Compression level: %d\n", h.level);
@@ -4203,7 +4107,7 @@ static int run_selftest(void)
         for (i = 0; i < 8; i++)
             st[4 + i] = 0x03020100u + (uint32_t)i * 0x04040404u;
         st[12] = 1u; st[13] = 0x09000000u; st[14] = 0x4a000000u; st[15] = 0u;
-        chacha20_block(out, st);
+        benc_chacha20_block(out, st);
         for (i = 0; i < 16; i++)
             if (out[i] != expect[i])
                 ok = 0;
@@ -4302,10 +4206,13 @@ static void usage(FILE *fp)
         "  -T, --threads N        Worker threads for the compressor (0 = all)\n"
         "  -f, --force            Overwrite an existing output file\n"
         "  -n, --use-header-name  On decrypt, restore the stored file name\n"
-        "  -k, --kem FILE         Post-quantum public key (encrypt, ML-KEM-768)\n"
+        "  -k, --kem FILE         Post-quantum public key (encrypt, ML-KEM)\n"
         "  --key FILE             Post-quantum private key (decrypt)\n"
-        "  --hybrid               Hybrid: password master + KEM shared secret\n"
-        "  --keygen               Generate an ML-KEM-768 key pair (--output base)\n"
+        "  --hybrid               Hybrid: password master + ML-KEM shared secret\n"
+        "  --keygen[=512|768|1024] Generate an ML-KEM key pair (default ML-KEM-768)\n"
+        "      --stream           Segmented v8 container, bounded memory (large files;\n"
+        "                         input/output may be '-' for stdin/stdout)\n"
+        "      --chunk N          Stream chunk size in bytes (4096..16777216)\n"
         "  -q, --quiet            No progress and no result message\n"
         "  -h, --help             Show this help\n"
         "  -v, --version          Show version\n"
@@ -4314,10 +4221,12 @@ static void usage(FILE *fp)
         "  benc notes.pdf                              # encrypt (binary .bcb)\n"
         "  benc notes.pdf.bcb                          # decrypt\n"
         "  benc --textout notes.pdf                    # ASCII text container (.bct)\n"
+        "  benc encrypt --stream -p pw big.iso out.v8  # streaming (bounded memory)\n"
+        "  benc decrypt --stream -p pw out.v8 -        # stream to stdout\n"
         "  benc -c zstd -l 19 -T 8 project/           # zstd level 19, 8 threads, dir\n"
         "  benc --no-compress -p secret notes.txt      # no compression\n"
         "  benc -i 1000 backup.tar                    # custom PBKDF2 iterations\n"
-        "  benc --keygen --output kem                  # Kyber-768 key pair\n"
+        "  benc --keygen --output kem                  # ML-KEM-768 key pair\n"
         "  benc encrypt --kem kem.pub notes.pdf        # post-quantum encrypt\n"
         "  benc decrypt --key kem.priv notes.pdf.bcb   # post-quantum decrypt\n"
         "  benc --hybrid --kem kem.pub notes.pdf      # hybrid password + KEM\n"
@@ -4334,7 +4243,9 @@ static void usage(FILE *fp)
         "Container format:\n"
         "  PBKDF2-HMAC-SHA256 keys, ChaCha20 encryption, HMAC-SHA256 tag.\n"
         "  Binary container (.bcb) by default; ASCII text container (.bct)\n"
-        "  with --textout. Post-quantum: ML-KEM-768 (container format v5).\n",
+        "  with --textout. Post-quantum: ML-KEM (format v7, ML-KEM-512/768/1024).\n"
+        "\n"
+        "Copyright (c) 2026 ArdeshirV. Licensed under Apache License 2.0.\n",
         BENC_NAME, BENC_VERSION, BENC_NAME, BENC_NAME, BENC_NAME, BENC_NAME,
         BENC_NAME,
         "<input>.bcb", "strips .bcb/.bct",
@@ -4421,6 +4332,7 @@ static int parse_options(int argc, char **argv, int start, opts *o,
             o->binout_explicit = 1;
         } else if (!strcmp(a, "-t") || !strcmp(a, "--textout")) {
             o->binout = 0;
+            o->textout_explicit = 1;
         } else if (!strcmp(a, "-l") || !strcmp(a, "--level")) {
             uint64_t lv;
             NEED_VALUE();
@@ -4449,6 +4361,32 @@ static int parse_options(int argc, char **argv, int start, opts *o,
             o->kem_mode = 2;
         } else if (!strcmp(a, "--keygen")) {
             o->keygen = 1;
+            if (val) {
+                if (!strcmp(val, "512")) o->keygen_ps = BENC_MLKEM_512;
+                else if (!strcmp(val, "768")) o->keygen_ps = BENC_MLKEM_768;
+                else if (!strcmp(val, "1024")) o->keygen_ps = BENC_MLKEM_1024;
+                else return failc(RC_USAGE, "unknown ML-KEM parameter set '%s'", val);
+            }
+        } else if (!strncmp(a, "--keygen=", 9)) {
+            const char *psn = a + 9;
+            if (!strcmp(psn, "512")) { o->keygen = 1; o->keygen_ps = BENC_MLKEM_512; }
+            else if (!strcmp(psn, "768")) { o->keygen = 1; o->keygen_ps = BENC_MLKEM_768; }
+            else if (!strcmp(psn, "1024")) { o->keygen = 1; o->keygen_ps = BENC_MLKEM_1024; }
+            else return failc(RC_USAGE, "unknown ML-KEM parameter set '%s'", psn);
+        } else if (!strcmp(a, "--keygen-512") || !strcmp(a, "--mlkem-512")) {
+            o->keygen = 1; o->keygen_ps = BENC_MLKEM_512;
+        } else if (!strcmp(a, "--keygen-768") || !strcmp(a, "--mlkem-768")) {
+            o->keygen = 1; o->keygen_ps = BENC_MLKEM_768;
+        } else if (!strcmp(a, "--keygen-1024") || !strcmp(a, "--mlkem-1024")) {
+            o->keygen = 1; o->keygen_ps = BENC_MLKEM_1024;
+        } else if (!strcmp(a, "--stream")) {
+            o->stream = 1;
+        } else if (!strcmp(a, "--chunk")) {
+            uint64_t cv;
+            NEED_VALUE();
+            if (dec_to_u64(val, &cv) || cv < 4096 || cv > (16u * 1024u * 1024u))
+                return failc(RC_USAGE, "chunk size must be 4096..16777216");
+            o->chunk = cv;
         } else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) {
             o->quiet = 1;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
@@ -4514,6 +4452,393 @@ static cmd_t resolve_command(const char *s, int *consumed)
     return C_AUTO;
 }
 
+/* ------------------------------------------------------------------ */
+/* Streaming CLI (v8 container, bounded memory, stdin/stdout support)  */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    FILE *fp;
+    int is_stdin;
+} cli_sio;
+
+static int cli_sio_read(void *u, uint8_t *buf, size_t cap, size_t *got)
+{
+    cli_sio *c = (cli_sio *)u;
+    size_t n = fread(buf, 1, cap, c->fp);
+    if (n == 0 && ferror(c->fp))
+        return -1;
+    *got = n;
+    return 0;
+}
+
+static int cli_sio_write(void *u, const uint8_t *buf, size_t len, size_t *sent)
+{
+    cli_sio *c = (cli_sio *)u;
+    size_t n = fwrite(buf, 1, len, c->fp);
+    if (n == 0 && ferror(c->fp))
+        return -1;
+    *sent = n;
+    return 0;
+}
+
+static int cli_stream_cancel(void *u)
+{
+    (void)u;
+    return g_cancel != 0;
+}
+
+static int cli_stream_progress(void *u, uint64_t done, uint64_t total)
+{
+    progress *pg = (progress *)u;
+    if (pg->total == 0 && total > 0) {
+        pg->total = total;
+        if (ui_live)
+            progress_draw(pg);
+        pg->last = benc_now_ms();
+    }
+    progress_set(pg, done);
+    return 0;
+}
+
+/* Build benc_stream_opts from CLI options.  Returns 0 or RC_*. */
+static int cli_make_enc_stream(const opts *o, const char *in_path,
+                               const char *out_path, benc_encrypt_opts *eo,
+                               benc_stream_opts *so, char *pwbuf, size_t pwcap,
+                               uint8_t *pkbuf, size_t *pklen,
+                               int decoding, progress *pg)
+{
+    int inter = 0, pr;
+    (void)pklen;
+    int comp = o->compress;
+    int level;
+    int is_dir_in = (strcmp(in_path, "-") != 0 && is_directory(in_path));
+
+    memset(eo, 0, sizeof *eo);
+    benc_encrypt_opts_init(eo);
+    benc_stream_opts_init(so);
+
+    if (is_dir_in) {
+        failc(RC_USAGE, "--stream cannot encrypt a directory (use the regular mode)");
+        return RC_USAGE;
+    }
+    if (o->textout_explicit || (o->binout_explicit && !o->binout)) {
+        failc(RC_USAGE, "--stream writes a binary v8 container; --textout is not supported");
+        return RC_USAGE;
+    }
+    level = o->level >= 0 ? o->level : comp_specs[comp].def_level;
+    if (comp_specs[comp].max_level &&
+        (level < comp_specs[comp].min_level || level > comp_specs[comp].max_level)) {
+        failc(RC_USAGE, "%s compression levels are %d..%d", comp_specs[comp].name,
+              comp_specs[comp].min_level, comp_specs[comp].max_level);
+        return RC_USAGE;
+    }
+    eo->compression = comp;
+    eo->level = level;
+    eo->threads = o->threads > BENC_MAX_THREADS ? BENC_MAX_THREADS : (int)o->threads;
+    if (eo->threads < 0) eo->threads = 0;
+    eo->iterations = (uint32_t)o->iterations;
+
+    if (!decoding) {
+        if (!o->kem_pub_key) {
+            eo->mode = BENC_MODE_PASSWORD;
+            pr = get_password(o, pwbuf, pwcap, 1, "", &inter);
+            if (pr) return pr;
+            eo->password = (const uint8_t *)pwbuf;
+            eo->password_len = strlen(pwbuf);
+        } else {
+            benc_mlkem_param_set ps;
+            size_t n = 0;
+            if (mlkem_load_key(o->kem_pub_key, pkbuf, BENC_MLKEM_MAX_PUBLIC_KEY_LEN, &n) != 0) {
+                failc(RC_INPUT, "cannot read ML-KEM public key");
+                return RC_INPUT;
+            }
+            ps = mlkem_param_for_public_key_len(n);
+            if (!ps) { failc(RC_FORMAT, "invalid ML-KEM public key size"); return RC_FORMAT; }
+            if (benc_mlkem_check_public_key(ps, pkbuf, n) != BENC_OK) {
+                failc(RC_FORMAT, "invalid ML-KEM public key encoding");
+                return RC_FORMAT;
+            }
+            eo->mlkem_param_set = ps;
+            eo->kem_public_key = pkbuf;
+            eo->kem_public_key_len = n;
+            if (pklen) *pklen = n;
+            if (o->kem_mode == 2) {
+                eo->mode = BENC_MODE_HYBRID;
+                pr = get_password(o, pwbuf, pwcap, 1, "", &inter);
+                if (pr) return pr;
+                eo->password = (const uint8_t *)pwbuf;
+                eo->password_len = strlen(pwbuf);
+            } else {
+                eo->mode = BENC_MODE_PQ;
+            }
+        }
+    }
+
+    so->encrypt = eo;
+    so->chunk_size = o->chunk;
+    so->cancel = cli_stream_cancel;
+    so->cancel_user = NULL;
+    if (!o->quiet && pg) {
+        so->progress = cli_stream_progress;
+        so->progress_user = pg;
+    }
+    (void)out_path;
+    return 0;
+}
+
+/* decrypt-side option building */
+static int cli_make_dec_stream(const opts *o, benc_decrypt_opts *dop,
+                               benc_stream_opts *so, uint8_t *skbuf,
+                               size_t *sklen, int *need_pw, progress *pg)
+{
+    int inter = 0, pr;
+    (void)inter; (void)pr;
+    memset(dop, 0, sizeof *dop);
+    benc_decrypt_opts_init(dop);
+    benc_stream_opts_init(so);
+    *need_pw = 0;
+    if (o->kem_secret_key) {
+        size_t n = 0;
+        benc_mlkem_param_set ps;
+        if (mlkem_load_key(o->kem_secret_key, skbuf, BENC_MLKEM_MAX_SECRET_KEY_LEN, &n) != 0) {
+            failc(RC_INPUT, "cannot read ML-KEM secret key");
+            return RC_INPUT;
+        }
+        ps = mlkem_param_for_secret_key_len(n);
+        if (!ps) { failc(RC_INPUT, "invalid ML-KEM secret key size"); return RC_INPUT; }
+        dop->kem_secret_key = skbuf;
+        dop->kem_secret_key_len = n;
+        if (sklen) *sklen = n;
+        /* Hybrid decryption needs a password; PQ-only does not. */
+        *need_pw = (o->kem_mode == 2) ? 1 : 0;
+    } else {
+        *need_pw = 1;
+    }
+    so->decrypt = dop;
+    so->chunk_size = o->chunk;
+    so->cancel = cli_stream_cancel;
+    so->cancel_user = NULL;
+    if (!o->quiet && pg) {
+        so->progress = cli_stream_progress;
+        so->progress_user = pg;
+    }
+    (void)inter; (void)pr;
+    return 0;
+}
+
+/* Returns 1 when the input starts with a v8 streaming header line. */
+static int is_stream_container(const char *path)
+{
+    FILE *f;
+    char buf[16];
+    size_t n;
+    int r = 0;
+
+    if (!strcmp(path, "-"))
+        return 0;
+    f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    n = fread(buf, 1, 7, f);
+    fclose(f);
+    if (n == 7 && memcmp(buf, "benc|8|", 7) == 0)
+        r = 1;
+    return r;
+}
+
+static int cmd_encrypt_stream(const char *in_path, const char *out_path, const opts *o)
+{
+    benc_encrypt_opts eo;
+    benc_stream_opts so;
+    char pwbuf[BENC_MAX_PASSWORD + 1] = {0};
+    uint8_t pkbuf[BENC_MLKEM_MAX_PUBLIC_KEY_LEN];
+    size_t pklen = 0;
+    progress pg;
+    cli_sio rio = {0}, wio = {0};
+    FILE *in = NULL, *out = NULL;
+    char *tmp = NULL;
+    int rc = RC_ERR, stdin_in = !strcmp(in_path, "-"), stdout_out = !strcmp(out_path, "-");
+    int direct = 0;
+    unsigned long t0 = benc_now_ms();
+
+    if (!stdin_in) {
+        int cr = check_output(in_path, out_path, o);
+        if (cr) return g_exit ? g_exit : cr;
+    } else if (!stdout_out && !o->force && file_exists(out_path) && is_regular_file(out_path)) {
+        failc(RC_OUTPUT, "output file '%s' already exists (use -f to overwrite)", out_path);
+        return RC_OUTPUT;
+    }
+
+    rc = cli_make_enc_stream(o, in_path, out_path, &eo, &so, pwbuf, sizeof pwbuf,
+                             pkbuf, &pklen, 0, &pg);
+    if (rc) goto done;
+
+    if (stdin_in) {
+        binmode_stdin();
+        in = stdin;
+        rio.fp = in; rio.is_stdin = 1;
+    } else {
+        in = fopen(in_path, "rb");
+        if (!in) { failc_errno(RC_INPUT, "cannot open input", in_path); rc = g_exit?g_exit:RC_INPUT; goto done; }
+        rio.fp = in;
+    }
+    if (stdout_out) {
+        binmode_stdout();
+        out = stdout;
+        wio.fp = out;
+    } else {
+        direct = file_exists(out_path) && !is_regular_file(out_path);
+        if (direct) {
+            out = fopen(out_path, "wb");
+        } else {
+            tmp = stage_path(out_path, "out");
+            if (tmp) { out = fopen(tmp, "wb"); if (out) set_tmp(tmp); }
+        }
+        if (!out) {
+            failc_errno(RC_OUTPUT, "cannot create output", tmp ? tmp : out_path);
+            rc = g_exit ? g_exit : RC_OUTPUT;
+            goto done;
+        }
+        wio.fp = out;
+    }
+
+    progress_begin(&pg, "Stream encrypting", 0, 0);
+    {
+        benc_status st = benc_encrypt_stream(cli_sio_read, &rio, cli_sio_write, &wio, &so);
+        progress_finish(&pg);
+        if (st != BENC_OK) {
+            if (st == BENC_E_CANCELLED) { rc = RC_ERR; failc(RC_ERR, "cancelled"); }
+            else if (st == BENC_E_PASSWORD) { rc = RC_PASSWORD; failc(RC_PASSWORD, "password problem"); }
+            else if (st == BENC_E_INPUT) { rc = RC_INPUT; failc(RC_INPUT, "cannot read input"); }
+            else if (st == RC_OUTPUT || st == BENC_E_OUTPUT) { rc = RC_OUTPUT; failc(RC_OUTPUT, "cannot write output"); }
+            else if (st == BENC_E_LIMIT) { rc = RC_ERR; failc(RC_ERR, "resource limit exceeded"); }
+            else { rc = RC_ERR; failc(RC_ERR, "encryption failed (%s)", benc_strerror(st)); }
+            goto done;
+        }
+    }
+    if (!stdout_out) {
+        if (commit_output(&out, tmp, direct, out_path)) { rc = g_exit ? g_exit : RC_OUTPUT; goto done; }
+    } else {
+        fflush(out);
+    }
+    rc = RC_OK;
+
+done:
+    benc_wipe(pwbuf, sizeof pwbuf);
+    benc_wipe(pkbuf, sizeof pkbuf);
+    if (out && out != stdout) fclose(out);
+    if (in && in != stdin) fclose(in);
+    if (rc != RC_OK && tmp) { remove(tmp); set_tmp(NULL); }
+    free(tmp);
+    if (rc == RC_OK)
+        report_result(o, "Encrypted", in_path, out_path, 0, t0, "");
+    if (rc == RC_ERR && g_exit) rc = g_exit;
+    return rc;
+}
+
+static int cmd_decrypt_stream(const char *in_path, const char *out_path, const opts *o)
+{
+    benc_decrypt_opts dop;
+    benc_stream_opts so;
+    char pwbuf[BENC_MAX_PASSWORD + 1] = {0};
+    uint8_t skbuf[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+    size_t sklen = 0;
+    progress pg;
+    cli_sio rio = {0}, wio = {0};
+    FILE *in = NULL, *out = NULL;
+    char *tmp = NULL;
+    int rc = RC_ERR, stdin_in = !strcmp(in_path, "-"), stdout_out = !strcmp(out_path, "-");
+    int direct = 0, need_pw = 0, inter = 0, pr;
+    unsigned long t0 = benc_now_ms();
+
+    if (o->textout_explicit || (o->binout_explicit && !o->binout)) {
+        failc(RC_USAGE, "--stream writes a binary v8 container; --textout is not supported");
+        return RC_USAGE;
+    }
+    if (!stdin_in) {
+        int cr = check_output(in_path, out_path, o);
+        if (cr) return g_exit ? g_exit : cr;
+    } else if (!stdout_out && !o->force && file_exists(out_path) && is_regular_file(out_path)) {
+        failc(RC_OUTPUT, "output file '%s' already exists (use -f to overwrite)", out_path);
+        return RC_OUTPUT;
+    }
+
+    rc = cli_make_dec_stream(o, &dop, &so, skbuf, &sklen, &need_pw, &pg);
+    if (rc) goto done;
+    if (need_pw) {
+        pr = get_password(o, pwbuf, sizeof pwbuf, 0, "", &inter);
+        if (pr) { rc = g_exit ? g_exit : pr; goto done; }
+        dop.password = (const uint8_t *)pwbuf;
+        dop.password_len = strlen(pwbuf);
+    }
+
+    if (stdin_in) {
+        binmode_stdin();
+        in = stdin;
+        rio.fp = in;
+    } else {
+        in = fopen(in_path, "rb");
+        if (!in) { failc_errno(RC_INPUT, "cannot open input", in_path); rc = g_exit?g_exit:RC_INPUT; goto done; }
+        rio.fp = in;
+    }
+    if (stdout_out) {
+        binmode_stdout();
+        out = stdout;
+        wio.fp = out;
+    } else {
+        direct = file_exists(out_path) && !is_regular_file(out_path);
+        if (direct) {
+            out = fopen(out_path, "wb");
+        } else {
+            tmp = stage_path(out_path, "out");
+            if (tmp) { out = fopen(tmp, "wb"); if (out) set_tmp(tmp); }
+        }
+        if (!out) {
+            failc_errno(RC_OUTPUT, "cannot create output", tmp ? tmp : out_path);
+            rc = g_exit ? g_exit : RC_OUTPUT;
+            goto done;
+        }
+        wio.fp = out;
+    }
+
+    progress_begin(&pg, "Stream decrypting", 0, 0);
+    {
+        benc_status st = benc_decrypt_stream(cli_sio_read, &rio, cli_sio_write, &wio, &so);
+        progress_finish(&pg);
+        if (st != BENC_OK) {
+            if (st == BENC_E_CANCELLED) { rc = RC_ERR; failc(RC_ERR, "cancelled"); }
+            else if (st == BENC_E_AUTH) { rc = RC_AUTH; failc(RC_AUTH, "wrong password/key, or the file has been modified"); }
+            else if (st == BENC_E_PASSWORD) { rc = RC_PASSWORD; failc(RC_PASSWORD, "password problem"); }
+            else if (st == BENC_E_FORMAT) { rc = RC_FORMAT; failc(RC_FORMAT, "invalid or truncated stream container"); }
+            else if (st == BENC_E_UNSUPPORTED) { rc = RC_UNSUPPORTED; failc(RC_UNSUPPORTED, "unsupported stream container"); }
+            else if (st == BENC_E_INPUT) { rc = RC_INPUT; failc(RC_INPUT, "cannot read input"); }
+            else if (st == BENC_E_OUTPUT) { rc = RC_OUTPUT; failc(RC_OUTPUT, "cannot write output"); }
+            else if (st == BENC_E_CODEC) { rc = RC_CODEC; failc(RC_CODEC, "decompression failed"); }
+            else if (st == BENC_E_LIMIT) { rc = RC_ERR; failc(RC_ERR, "resource limit exceeded"); }
+            else { rc = RC_ERR; failc(RC_ERR, "decryption failed (%s)", benc_strerror(st)); }
+            goto done;
+        }
+    }
+    if (!stdout_out) {
+        if (commit_output(&out, tmp, direct, out_path)) { rc = g_exit ? g_exit : RC_OUTPUT; goto done; }
+    } else {
+        fflush(out);
+    }
+    rc = RC_OK;
+
+done:
+    benc_wipe(pwbuf, sizeof pwbuf);
+    benc_wipe(skbuf, sizeof skbuf);
+    if (out && out != stdout) fclose(out);
+    if (in && in != stdin) fclose(in);
+    if (rc != RC_OK && tmp) { remove(tmp); set_tmp(NULL); }
+    free(tmp);
+    if (rc == RC_OK)
+        report_result(o, "Decrypted", in_path, out_path, 0, t0, "");
+    if (rc == RC_ERR && g_exit) rc = g_exit;
+    return rc;
+}
+
 int benc_main(int argc, char **argv)
 {
     const char *pos[4];
@@ -4559,26 +4884,25 @@ int benc_main(int argc, char **argv)
 
     if (o.keygen) {
         const char *base = o.output ? o.output : "kem";
-        benc_kem *kem = benc_kem_new("ml-kem-768");
-        uint8_t pk[BENC_KEM_PUBLIC_KEY_LEN], sk[BENC_KEM_SECRET_KEY_LEN];
-        size_t pklen, sklen;
+        benc_mlkem_param_set ps = o.keygen_ps ? o.keygen_ps : BENC_MLKEM_768;
+        uint8_t pk[BENC_MLKEM_MAX_PUBLIC_KEY_LEN], sk[BENC_MLKEM_MAX_SECRET_KEY_LEN];
+        size_t pklen = 0, sklen = 0;
         char pubpath[1024], privpath[1024];
         FILE *f;
-        if (!kem) return failc(RC_UNSUPPORTED, "KEM not available");
-        if (benc_kem_keypair(kem, pk, &pklen, sk, &sklen)) {
-            benc_kem_free(kem);
-            benc_wipe(sk, sizeof sk);
-            return failc(RC_ERR, "key generation failed");
-        }
+
+        if (!benc_mlkem_is_valid(ps))
+            return failc(RC_USAGE, "unknown ML-KEM parameter set");
+        if (benc_mlkem_keygen(ps, pk, sizeof pk, &pklen, sk, sizeof sk, &sklen) != BENC_OK)
+            return failc(RC_ERR, "ML-KEM key generation failed");
         snprintf(pubpath, sizeof pubpath, "%s.pub", base);
         snprintf(privpath, sizeof privpath, "%s.priv", base);
 
         if (!o.force) {
             FILE *probe = fopen(privpath, "rb");
-            if (probe) { fclose(probe); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+            if (probe) { fclose(probe); benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "private key '%s' already exists (use -f to overwrite)", privpath); }
             probe = fopen(pubpath, "rb");
-            if (probe) { fclose(probe); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+            if (probe) { fclose(probe); benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "public key '%s' already exists (use -f to overwrite)", pubpath); }
         }
 
@@ -4587,7 +4911,7 @@ int benc_main(int argc, char **argv)
             if (!f || fwrite(sk, 1, sklen, f) != sklen || fclose(f) != 0) {
                 if (f) fclose(f);
                 remove(privpath);
-                benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "cannot write private key '%s'", privpath);
             }
         } else {
@@ -4598,7 +4922,7 @@ int benc_main(int argc, char **argv)
             if (!f || fwrite(b64, 1, blen, f) != blen || fputc('\n', f) == EOF || fclose(f) != 0) {
                 if (f) fclose(f);
                 remove(privpath);
-                free(b64); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                free(b64); benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "cannot write private key '%s'", privpath);
             }
             free(b64);
@@ -4612,7 +4936,7 @@ int benc_main(int argc, char **argv)
                 if (f) fclose(f);
                 remove(privpath);
                 remove(pubpath);
-                benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "cannot write public key '%s'", pubpath);
             }
         } else {
@@ -4624,17 +4948,17 @@ int benc_main(int argc, char **argv)
                 if (f) fclose(f);
                 remove(privpath);
                 remove(pubpath);
-                free(b64); benc_kem_free(kem); benc_wipe(sk, sizeof sk);
+                free(b64); benc_wipe(sk, sizeof sk);
                 return failc(RC_OUTPUT, "cannot write public key '%s'", pubpath);
             }
             free(b64);
         }
 
-        printf("Generated key pair: %s.pub / %s.priv\n", base, base);
+        printf("Generated %s key pair: %s.pub / %s.priv\n",
+               benc_mlkem_name(ps), base, base);
         printf("  fingerprint (first 8 bytes of public key): ");
         for (int i = 0; i < 8; i++) printf("%02x", pk[i]);
         printf("\n");
-        benc_kem_free(kem);
         benc_wipe(sk, sizeof sk);
         benc_wipe(pk, sizeof pk);
         return RC_OK;
@@ -4691,8 +5015,13 @@ int benc_main(int argc, char **argv)
         out_path = allocated;
     }
 
-    rc = mode_dec ? cmd_decrypt(in_path, out_path, &o)
-                  : cmd_encrypt(in_path, out_path, &o);
+    if (o.stream || !strcmp(in_path, "-") || !strcmp(out_path, "-") ||
+        (mode_dec && is_stream_container(in_path)))
+        rc = mode_dec ? cmd_decrypt_stream(in_path, out_path, &o)
+                      : cmd_encrypt_stream(in_path, out_path, &o);
+    else
+        rc = mode_dec ? cmd_decrypt(in_path, out_path, &o)
+                      : cmd_encrypt(in_path, out_path, &o);
     free(allocated);
     return rc;
 }

@@ -1,6 +1,7 @@
 CC ?= cc
 CFLAGS ?= -O3 -std=c99 -Wall -Wextra -Wpedantic
 TARGET ?= native
+LLD64 := "$(CURDIR)/scripts/ld64.lld"
 
 LIBBENC := libbenc/dist/$(TARGET)/libbenc.a
 BUILD := build/$(TARGET)
@@ -19,23 +20,41 @@ else
 endif
 ifeq ($(TARGET),windows-x86)
     CC := i686-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
+endif
+ifeq ($(TARGET),windows-amd64)
+    CC := x86_64-w64-mingw32-gcc
+    CFLAGS += -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm)
     CC := armv7-w64-mingw32-gcc
-    CFLAGS += --target=armv7-w64-windows-gnu
+    CFLAGS += --target=armv7-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),windows-arm64)
     CC := aarch64-w64-mingw32-gcc
-    CFLAGS += --target=aarch64-w64-windows-gnu
-    CFLAGS += --target=aarch64-w64-windows-gnu
+    CFLAGS += --target=aarch64-w64-windows-gnu -DBENC_STATIC
 endif
 ifeq ($(TARGET),macos-arm64)
     CC := arm64-apple-darwin24.1-clang
     WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-arm64/libbenc.a
+    LDFLAGS += --ld-path=$(LLD64)
 endif
 ifeq ($(TARGET),macos-amd64)
     CC := x86_64-apple-darwin24.1-clang
     WHOLEARCHIVE := -Wl,-force_load,libbenc/dist/macos-amd64/libbenc.a
+    LDFLAGS += --ld-path=$(LLD64)
+endif
+ifeq ($(TARGET),bsd-x86)
+    CC := i686-linux-gnu-gcc
+endif
+ifeq ($(TARGET),bsd-amd64)
+    CC := clang
+endif
+ifeq ($(TARGET),bsd-arm)
+    CC := arm-linux-gnueabihf-gcc
+endif
+ifeq ($(TARGET),bsd-arm64)
+    CC := aarch64-linux-gnu-gcc
 endif
 ifeq ($(TARGET),termux-arm64)
     CC := aarch64-linux-android21-clang
@@ -72,7 +91,7 @@ $(LIBBENC):
 
 $(BUILD)/%: $(LIBBENC) cli/src/main.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Ilibbenc/include -o $@ cli/src/main.c $(WHOLEARCHIVE) -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Ilibbenc/include -o $@ cli/src/main.c $(WHOLEARCHIVE) -Llibbenc/dist/$(TARGET) -lbenc $(WLIBS)
 
 clean:
 	$(MAKE) -C libbenc TARGET=$(TARGET) clean
@@ -144,8 +163,12 @@ android-amd64:
 all-platforms:
 	@for p in linux-x86 linux-amd64 linux-arm linux-arm64 termux-arm termux-arm64 termux-amd64 windows-x86 windows-amd64 windows-arm windows-arm64 macos-arm64 macos-amd64 macos-universal android-arm android-arm64 android-amd64 bsd-x86 bsd-amd64 bsd-arm bsd-arm64 native; do \
 		printf '  %-16s ' "$$p"; \
-		if $(MAKE) --no-print-directory TARGET=$$p >/dev/null 2>&1; then echo "built"; \
-		else echo "skipped (toolchain not available)"; fi; \
+		if [ "$$p" = "macos-universal" ]; then \
+			ok=0; $(MAKE) --no-print-directory macos-universal >/dev/null 2>&1 && ok=1; \
+		else \
+			ok=0; $(MAKE) --no-print-directory TARGET=$$p >/dev/null 2>&1 && ok=1; \
+		fi; \
+		if [ "$$ok" = 1 ]; then echo "built"; else echo "skipped (toolchain not available)"; fi; \
 	done
 	@echo "Done."
 

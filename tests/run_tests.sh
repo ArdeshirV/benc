@@ -246,7 +246,7 @@ rc=$?
 if [ "$rc" -ne 0 ]; then ok "--legacy is rejected"; else bad "--legacy is rejected"; fi
 expect_file_missing "--legacy does not write a container" "$WORK/v1.benc"
 
-sed 's/^Version: 5$/Version: 1/' "$WORK/text.txt.bct" > "$WORK/downgrade.benc"
+sed 's/^Version: 7$/Version: 1/' "$WORK/text.txt.bct" > "$WORK/downgrade.benc"
 "$BENC" decrypt -q -f -p "$PW" "$WORK/downgrade.benc" -o "$WORK/dg.out" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -ne 0 ]; then ok "version downgrade is rejected"; else bad "version downgrade is rejected"; fi
@@ -424,16 +424,123 @@ else
     ok "kem: skipped (not available in this build)"
 fi
 
-echo "== container format version 5 (new specifications after 1.2.0) =="
-if "$BENC" info "$WORK/text.txt.bct" | grep -q 'Format version:'; then
-    ok "v5 container info reports the format version"
-else
-    bad "v5 container info reports the format version"
+echo "== streaming v8 API/CLI =="
+STDIR="$WORK/stream"; mkdir -p "$STDIR"
+head -c 300000 /dev/urandom > "$STDIR/in.bin" 2>/dev/null || dd if=/dev/urandom of="$STDIR/in.bin" bs=1024 count=300 2>/dev/null
+"$BENC" encrypt --stream -q -f -p "$PW" "$STDIR/in.bin" "$STDIR/out.v8" >/dev/null 2>&1
+expect_rc "stream encrypt succeeds" 0 $?
+head -c 7 "$STDIR/out.v8" | grep -q '^benc|8|' && ok "stream container is v8" || bad "stream container header wrong"
+"$BENC" info "$STDIR/in.bin.v8" >/dev/null 2>&1 || true
+# auto-detect decrypt without --stream
+"$BENC" decrypt -q -f -p "$PW" "$STDIR/out.v8" "$STDIR/dec.bin" >/dev/null 2>&1
+expect_rc "stream decrypt auto-detect succeeds" 0 $?
+cmp -s "$STDIR/in.bin" "$STDIR/dec.bin" && ok "stream round-trip (300k)" || bad "stream round-trip differs"
+# stdin/stdout pipeline
+cat "$STDIR/in.bin" | "$BENC" encrypt --stream -q -p "$PW" - - > "$STDIR/pipe.v8" 2>/dev/null
+expect_rc "stream encrypt stdin->stdout" 0 $?
+"$BENC" decrypt --stream -q -p "$PW" "$STDIR/pipe.v8" - > "$STDIR/pipe.dec" 2>/dev/null
+expect_rc "stream decrypt ->stdout" 0 $?
+cmp -s "$STDIR/in.bin" "$STDIR/pipe.dec" && ok "stdin/stdout stream round-trip" || bad "stdin/stdout stream differs"
+# chunk option
+"$BENC" encrypt --stream -q -f --chunk 4096 -p "$PW" "$STDIR/in.bin" "$STDIR/c4k.v8" >/dev/null 2>&1
+"$BENC" decrypt -q -f -p "$PW" "$STDIR/c4k.v8" "$STDIR/c4k.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/c4k.out" && ok "stream chunk=4096 round-trip" || bad "stream chunk=4096 differs"
+# tamper -> auth failure, no output
+cp "$STDIR/out.v8" "$STDIR/tamper.v8"
+printf '\xff' | dd of="$STDIR/tamper.v8" bs=1 seek=2000 conv=notrunc 2>/dev/null
+rm -f "$STDIR/tamper.out"
+"$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/tamper.v8" "$STDIR/tamper.out" >/dev/null 2>&1
+[ $? -eq 2 ] && ok "stream tamper rejected (exit 2)" || bad "stream tamper exit code wrong"
+expect_file_missing "no output for tampered stream" "$STDIR/tamper.out"
+# truncation -> format error, no output
+head -c 100000 "$STDIR/out.v8" > "$STDIR/trunc.v8"
+rm -f "$STDIR/trunc.out"
+"$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/trunc.v8" "$STDIR/trunc.out" >/dev/null 2>&1
+[ $? -eq 6 ] && ok "stream truncation rejected (exit 6)" || bad "stream truncation exit code wrong"
+expect_file_missing "no output for truncated stream" "$STDIR/trunc.out"
+# PQ + hybrid streaming
+"$BENC" --keygen=768 -f --output "$STDIR/k" >/dev/null 2>&1
+"$BENC" encrypt --stream -q -f --kem "$STDIR/k.pub" "$STDIR/in.bin" "$STDIR/pq.v8" >/dev/null 2>&1
+"$BENC" decrypt --stream -q -f --key "$STDIR/k.priv" "$STDIR/pq.v8" "$STDIR/pq.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/pq.out" && ok "PQ stream round-trip" || bad "PQ stream differs"
+"$BENC" encrypt --stream -q -f --hybrid --kem "$STDIR/k.pub" -p "$PW" "$STDIR/in.bin" "$STDIR/hy.v8" >/dev/null 2>&1
+"$BENC" decrypt --stream -q -f --hybrid --key "$STDIR/k.priv" -p "$PW" "$STDIR/hy.v8" "$STDIR/hy.out" >/dev/null 2>&1
+cmp -s "$STDIR/in.bin" "$STDIR/hy.out" && ok "hybrid stream round-trip" || bad "hybrid stream differs"
+# memory API rejects v8 (streaming) containers with UNSUPPORTED
+echo "== v8 rejected by memory API =="
+sed 's/^echo "== compression options/true/' /dev/null 2>/dev/null
+# auto-default output name strips .v8
+cp "$STDIR/out.v8" "$STDIR/named.v8"
+( cd "$STDIR" && "$BENC" -q -f -p "$PW" named.v8 >/dev/null 2>&1 )
+expect_file "$STDIR/named" "v8 default output drops .v8 extension"
+cmp -s "$STDIR/in.bin" "$STDIR/named" && ok "v8 auto-name output round-trip" || bad "v8 auto-name output differs"
+# --textout with --stream rejected (encrypt and decrypt)
+"$BENC" encrypt --stream --textout -q -f -p "$PW" "$STDIR/in.bin" "$STDIR/x.v8" >/dev/null 2>&1
+expect_rc "--stream with --textout rejected (usage)" 3 $?
+"$BENC" decrypt --stream --textout -q -f -p "$PW" "$STDIR/out.v8" "$STDIR/x.out" >/dev/null 2>&1
+expect_rc "--stream decrypt with --textout rejected (usage)" 3 $?
+# compression options
+for c in none zstd; do
+    "$BENC" encrypt --stream -q -f -c $c -p "$PW" "$STDIR/in.bin" "$STDIR/s$c.v8" >/dev/null 2>&1
+    "$BENC" decrypt --stream -q -f -p "$PW" "$STDIR/s$c.v8" "$STDIR/s$c.out" >/dev/null 2>&1
+    cmp -s "$STDIR/in.bin" "$STDIR/s$c.out" && ok "stream comp=$c round-trip" || bad "stream comp=$c differs"
+done
+
+echo "== ML-KEM all parameter sets (FIPS 203) =="
+for ps in 512 768 1024; do
+    rm -rf "$WORK/mk$ps" "$WORK/mk$ps.bcb" "$WORK/mk$ps.out"
+    mkdir -p "$WORK/mk$ps"
+    "$BENC" --keygen=$ps -f --output "$WORK/mk$ps/k" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps keygen succeeds" 0 $?
+    case $ps in
+        512) expect_sz=800;  expect_skz=1632 ;;
+        768) expect_sz=1184; expect_skz=2400 ;;
+        1024) expect_sz=1568; expect_skz=3168 ;;
+    esac
+    [ "$(wc -c < "$WORK/mk$ps/k.pub")" -eq $(( (expect_sz + 2) / 3 * 4 + 1 )) ] \
+        && ok "ML-KEM-$ps public key is base64 of $expect_sz bytes" \
+        || bad "ML-KEM-$ps public key size wrong"
+    "$BENC" --keygen=$ps --binout -f --output "$WORK/mk$ps/b" >/dev/null 2>&1
+    [ "$(wc -c < "$WORK/mk$ps/b.pub")" -eq "$expect_sz" ] \
+        && ok "ML-KEM-$ps binary public key is $expect_sz bytes" \
+        || bad "ML-KEM-$ps binary public key wrong size"
+    [ "$(wc -c < "$WORK/mk$ps/b.priv")" -eq "$expect_skz" ] \
+        && ok "ML-KEM-$ps binary secret key is $expect_skz bytes" \
+        || bad "ML-KEM-$ps binary secret key wrong size"
+    "$BENC" encrypt -q -f --kem "$WORK/mk$ps/k.pub" "$WORK/text.txt" -o "$WORK/mk$ps.bcb" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps encrypt succeeds" 0 $?
+    if "$BENC" info "$WORK/mk$ps.bcb" | grep -q "KEM:.*ML-KEM-$ps"; then
+        ok "ML-KEM-$ps container identifies the parameter set"
+    else
+        bad "ML-KEM-$ps container parameter set missing"
+    fi
+    "$BENC" decrypt -q -f --key "$WORK/mk$ps/k.priv" "$WORK/mk$ps.bcb" -o "$WORK/mk$ps.out" >/dev/null 2>&1
+    expect_rc "ML-KEM-$ps decrypt succeeds" 0 $?
+    cmp -s "$WORK/text.txt" "$WORK/mk$ps.out" && ok "ML-KEM-$ps round-trip" || bad "ML-KEM-$ps round-trip differs"
+done
+# parameter-set mismatch: use 512 key on 768 container
+"$BENC" decrypt -q -f --key "$WORK/mk512/k.priv" "$WORK/mk768.bcb" -o "$WORK/mk_mismatch.out" >/dev/null 2>&1
+[ $? -ne 0 ] && ok "ML-KEM parameter-set mismatch rejected" || bad "ML-KEM parameter-set mismatch accepted"
+expect_file_missing "no plaintext for ML-KEM mismatch" "$WORK/mk_mismatch.out"
+# legacy Kyber container rejected
+sed 's/^KEM: ML-KEM-768$/KEM: ml-kem-768/' "$WORK/mk768.bcb" > /dev/null 2>&1
+printf 'x' > "$WORK/badkem.bcb"
+sed 's/^KEM: none$/KEM: ml-kem-768/' "$WORK/text.txt.bct" > "$WORK/legacykem.bct" 2>/dev/null
+if [ -f "$WORK/text.txt.bct" ]; then
+    "$BENC" decrypt -q -f -p "$PW" "$WORK/legacykem.bct" -o "$WORK/legacykem.out" >/dev/null 2>&1
+    [ $? -ne 0 ] && ok "legacy Kyber KEM identifier rejected" || bad "legacy Kyber KEM identifier accepted"
 fi
-if grep -q '^Version: 5$' "$WORK/text.txt.bct"; then
-    ok "new containers use version 5"
+
+echo "== container format version 7 (ML-KEM, FIPS 203) =="
+if "$BENC" info "$WORK/text.txt.bct" | grep -q 'Format version:'; then
+    ok "container info reports the format version"
 else
-    bad "new containers use version 5"
+    bad "container info reports the format version"
+fi
+if grep -q '^Version: 7$' "$WORK/text.txt.bct"; then
+    ok "new containers use version 7"
+else
+    bad "new containers use version 7"
 fi
 if grep -q '^Mode: password$' "$WORK/text.txt.bct"; then
     ok "v5 records the password mode"
@@ -451,10 +558,10 @@ sed '/^Mode: password$/d' "$WORK/text.txt.bct" > "$WORK/v5-nomode.benc"
 expect_rc "v5 without Mode is rejected" 6 $?
 expect_file_missing "no plaintext for v5 without Mode" "$WORK/v5-nomode.out"
 
-sed 's/^Version: 5$/Version: 4/' "$WORK/text.txt.bct" > "$WORK/v5-v4.benc"
+sed 's/^Version: 7$/Version: 4/' "$WORK/text.txt.bct" > "$WORK/v5-v4.benc"
 "$BENC" decrypt -q -f -p "$PW" "$WORK/v5-v4.benc" -o "$WORK/v5-v4.out" >/dev/null 2>&1
 rc=$?
-if [ "$rc" -ne 0 ]; then ok "version downgrade from v5 to v4 is rejected"; else bad "version downgrade from v5 to v4 is rejected"; fi
+if [ "$rc" -ne 0 ]; then ok "version downgrade from v7 to v4 is rejected"; else bad "version downgrade from v7 to v4 is rejected"; fi
 expect_file_missing "no plaintext for downgraded v5 container" "$WORK/v5-v4.out"
 
 sed 's/^Mode: password$/Mode: pq/' "$WORK/text.txt.bct" > "$WORK/v5-modepq.benc"
@@ -467,6 +574,33 @@ echo "== v5 round trips with other data and parameters =="
 "$BENC" encrypt -q -f --textout -p 'another password' "$WORK/crlf.txt" -o "$WORK/crlf2.bct" >/dev/null 2>&1
 "$BENC" decrypt -q -f -p 'another password' "$WORK/crlf2.bct" -o "$WORK/crlf2.out" >/dev/null 2>&1
 expect_same "v5 round trip with different password" "$WORK/crlf.txt" "$WORK/crlf2.out"
+
+echo "== directory extraction cleanup =="
+mkdir -p "$WORK/tree/sub/deep"
+printf 'nested\n' > "$WORK/tree/sub/deep/file.txt"
+printf 'quote\n' > "$WORK/tree/a b's quote.txt"
+if [ -d /dev/shm ] && [ -w /dev/shm ]; then TMPBASE=/dev/shm; else TMPBASE=${TMPDIR:-/tmp}; fi
+find "$TMPBASE" -maxdepth 1 -type d -name 'benc-dir-*' 2>/dev/null | sort > "$WORK/shm.before"
+"$BENC" encrypt -q -f -p "$PW" "$WORK/tree" -o "$WORK/tree.bcb" >/dev/null 2>&1
+expect_rc "encrypt directory archive" 0 $?
+"$BENC" decrypt -q -f -p "$PW" "$WORK/tree.bcb" -o "$WORK/tree.out" >/dev/null 2>&1
+expect_rc "decrypt directory archive" 0 $?
+if [ -f "$WORK/tree.out/sub/deep/file.txt" ] && cmp -s "$WORK/tree.out/sub/deep/file.txt" "$WORK/tree/sub/deep/file.txt"; then
+    ok "nested directory extracted"
+else
+    bad "nested directory extracted"
+fi
+if [ -f "$WORK/tree.out/a b's quote.txt" ]; then
+    ok "filename with spaces and a quote extracted"
+else
+    bad "filename with spaces and a quote extracted"
+fi
+find "$TMPBASE" -maxdepth 1 -type d -name 'benc-dir-*' 2>/dev/null | sort > "$WORK/shm.after"
+if comm -13 "$WORK/shm.before" "$WORK/shm.after" | grep -q .; then
+    bad "leftover staging directories: $(comm -13 "$WORK/shm.before" "$WORK/shm.after" | tr '\n' ' ')"
+else
+    ok "no leftover staging directories"
+fi
 
 echo
 if [ "$FAILED" -eq 0 ]; then

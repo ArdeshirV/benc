@@ -6,6 +6,41 @@
 #include <string.h>
 #include <stdint.h>
 
+/* Hard upper bound on the size of any single decompressed output buffer.
+ * Guards against decompression bombs and integer overflow in growth
+ * calculations (both decoders grow their output dynamically). */
+#ifndef BENC_DECODE_MAX
+#  define BENC_DECODE_MAX ((size_t)1024 * 1024 * 1024)   /* 1 GiB */
+#endif
+
+static int bc_grow(uint8_t **buf, size_t *cap, size_t need)
+{
+    size_t nc;
+    uint8_t *nb;
+
+    if (need > BENC_DECODE_MAX)
+        return -1;
+    if (need <= *cap)
+        return 0;
+    nc = *cap ? *cap : 4096;
+    while (nc < need) {
+        if (nc > (size_t)-1 / 2 || nc > BENC_DECODE_MAX)
+            return -1;
+        nc *= 2;
+    }
+    if (nc > BENC_DECODE_MAX)
+        nc = BENC_DECODE_MAX;
+    if (nc < need)
+        return -1;
+    nb = (uint8_t *)realloc(*buf, nc);
+    if (!nb)
+        return -1;
+    *buf = nb;
+    *cap = nc;
+    return 0;
+}
+
+
 /* ------------------------------------------------------------------ */
 /* file helpers                                                        */
 /* ------------------------------------------------------------------ */
@@ -659,21 +694,21 @@ static size_t bz_encode_block(bz_scratch *sc, const uint8_t *in, size_t len,
 
 #endif /* !BZ_NARROW */
 
-int benc_zstd_encode(const char *src, const char *dst, int level, int threads,
-                     benc_progress_fn cb, void *cb_ctx)
+int benc_zstd_encode_mem(const uint8_t *in, size_t in_len,
+                         uint8_t **out_p, size_t *out_len_p, int level,
+                         benc_progress_fn cb, void *cb_ctx)
 {
-    uint8_t *in = NULL, *out = NULL, *arena = NULL;
+    uint8_t *out = NULL, *arena = NULL;
 #ifndef BZ_NARROW
     bz_scratch sc;
 #endif
-    size_t in_len = 0, out_cap, pos = 0, op = 0;
+    size_t out_cap, pos = 0, op = 0;
     int rc = -1;
 
-    (void)threads;
 #ifdef BZ_NARROW
     (void)level;
 #endif
-    if (bc_read_file(src, &in, &in_len) != 0)
+    if (!in || !out_p || !out_len_p)
         return -1;
     if (cb)
         cb(0, (unsigned long long)in_len, cb_ctx);
@@ -735,13 +770,34 @@ int benc_zstd_encode(const char *src, const char *dst, int level, int threads,
             cb((unsigned long long)pos, (unsigned long long)in_len, cb_ctx);
     } while (pos < in_len);
 
-    if (bc_write_file(dst, out, op) != 0)
+    *out_p = out;
+    *out_len_p = op;
+    out = NULL;
+    rc = 0;
+out:
+    free(out);
+    free(arena);
+    return rc;
+}
+
+int benc_zstd_encode(const char *src, const char *dst, int level, int threads,
+                     benc_progress_fn cb, void *cb_ctx)
+{
+    uint8_t *in = NULL, *out = NULL;
+    size_t in_len = 0, out_len = 0;
+    int rc = -1;
+
+    (void)threads;
+    if (bc_read_file(src, &in, &in_len) != 0)
+        return -1;
+    if (benc_zstd_encode_mem(in, in_len, &out, &out_len, level, cb, cb_ctx) != 0)
+        goto out;
+    if (bc_write_file(dst, out, out_len) != 0)
         goto out;
     rc = 0;
 out:
     free(out);
     free(in);
-    free(arena);
     return rc;
 }
 
@@ -749,23 +805,7 @@ out:
 
 static int bz_grow(uint8_t **buf, size_t *cap, size_t need)
 {
-    size_t nc;
-    uint8_t *nb;
-
-    if (need <= *cap)
-        return 0;
-    nc = *cap ? *cap : 4096;
-    while (nc < need) {
-        if (nc > (size_t)-1 / 2)
-            return -1;
-        nc *= 2;
-    }
-    nb = (uint8_t *)realloc(*buf, nc);
-    if (!nb)
-        return -1;
-    *buf = nb;
-    *cap = nc;
-    return 0;
+    return bc_grow(buf, cap, need);
 }
 
 static int bz_decode_block(const uint8_t *src, size_t src_len,
@@ -919,18 +959,23 @@ static int bz_decode_block(const uint8_t *src, size_t src_len,
     return 0;
 }
 
-int benc_zstd_decode(const char *src, const char *dst,
-                     benc_progress_fn cb, void *cb_ctx)
+int benc_zstd_decode_mem(const uint8_t *in, size_t in_len,
+                         uint8_t **out_p, size_t *out_len_p,
+                         benc_progress_fn cb, void *cb_ctx)
 {
-    uint8_t *in = NULL, *out = NULL;
-    size_t in_len = 0, out_cap = 0, op = 0, p;
+    uint8_t *out = NULL;
+    size_t out_cap = 0, op = 0, p;
     int rc = -1, checksum;
 
-    if (bc_read_file(src, &in, &in_len) != 0)
+    if (!in || !out_p || !out_len_p)
         return -1;
     if (cb)
         cb(0, (unsigned long long)in_len, cb_ctx);
     bz_tables_init();
+    out = (uint8_t *)malloc(1);   /* non-NULL even for empty output */
+    if (!out)
+        return -1;
+    out_cap = 1;
 
     if (in_len < 6 || in[0] != BZ_MAGIC0 || in[1] != BZ_MAGIC1 ||
         in[2] != BZ_MAGIC2 || in[3] != BZ_MAGIC3)
@@ -978,18 +1023,22 @@ int benc_zstd_decode(const char *src, const char *dst,
         if (type == 0) {
             if (size > in_len - p || size > (size_t)-1 - op)
                 goto out;
-            if (bz_grow(&out, &out_cap, op + size) != 0)
-                goto out;
-            memcpy(out + op, in + p, size);
-            op += size;
+            if (size) {
+                if (bz_grow(&out, &out_cap, op + size) != 0)
+                    goto out;
+                memcpy(out + op, in + p, size);
+                op += size;
+            }
             p += size;
         } else if (type == 1) {
             if (p >= in_len || size > (size_t)-1 - op)
                 goto out;
-            if (bz_grow(&out, &out_cap, op + size) != 0)
-                goto out;
-            memset(out + op, in[p], size);
-            op += size;
+            if (size) {
+                if (bz_grow(&out, &out_cap, op + size) != 0)
+                    goto out;
+                memset(out + op, in[p], size);
+                op += size;
+            }
             p += 1;
         } else {
             size_t produced = 0;
@@ -1015,7 +1064,27 @@ int benc_zstd_decode(const char *src, const char *dst,
             goto out;
         p += 4;
     }
-    if (bc_write_file(dst, out, op) != 0)
+    *out_p = out;
+    *out_len_p = op;
+    out = NULL;
+    rc = 0;
+out:
+    free(out);
+    return rc;
+}
+
+int benc_zstd_decode(const char *src, const char *dst,
+                     benc_progress_fn cb, void *cb_ctx)
+{
+    uint8_t *in = NULL, *out = NULL;
+    size_t in_len = 0, out_len = 0;
+    int rc = -1;
+
+    if (bc_read_file(src, &in, &in_len) != 0)
+        return -1;
+    if (benc_zstd_decode_mem(in, in_len, &out, &out_len, cb, cb_ctx) != 0)
+        goto out;
+    if (bc_write_file(dst, out, out_len) != 0)
         goto out;
     rc = 0;
 out:
@@ -1803,17 +1872,17 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
         if (control < 0x80) {
             /* uncompressed chunk */
             uint32_t sz;
-            if (ip + 2 > in_len)
+            if (in_len - ip < 2)
                 goto fail;
             sz = (((uint32_t)in[ip] << 8) | in[ip + 1]) + 1;
             ip += 2;
-            if (ip + sz > in_len || op + (size_t)sz > out_cap) {
-                size_t nc = op + (size_t)sz + 4096;
-                uint8_t *no = (uint8_t *)realloc(out, nc);
-                if (!no)
+            if ((size_t)sz > in_len - ip)
+                goto fail;
+            if (op + (size_t)sz > out_cap) {
+                if (op > (size_t)-1 - (size_t)sz - 4096)
                     goto fail;
-                out = no;
-                out_cap = nc;
+                if (bc_grow(&out, &out_cap, op + (size_t)sz + 4096) != 0)
+                    goto fail;
             }
             memcpy(out + op, in + ip, sz);
             op += (size_t)sz;
@@ -1824,27 +1893,31 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
             uint32_t usize, csize;
             int reset_dict = (control >= 0xC0);
             int reset_state = (control >= 0xA0);
-            if (ip + 4 > in_len)
+            if (in_len - ip < 4)
                 goto fail;
             usize = (((uint32_t)(control & 0x1F) << 16) |
                      ((uint32_t)in[ip] << 8) | in[ip + 1]) + 1;
             csize = (((uint32_t)in[ip + 2] << 8) | in[ip + 3]) + 1;
             ip += 4;
             if (reset_dict) {
-                if (ip + 1 > in_len)
+                if (in_len - ip < 1)
+                    goto fail;
+                if (in[ip] >= 225u)       /* LZMA2 props byte range */
                     goto fail;
                 ip += 1; /* props byte */
             }
-            if (ip + csize > in_len)
+            if ((size_t)csize > in_len - ip)
                 goto fail;
             if (!have_probs) {
                 probs = (lzma_probs *)malloc(sizeof(lzma_probs));
                 if (!probs)
                     goto fail;
+                lzma_probs_init(probs);
                 have_probs = 1;
+            } else if (reset_state || reset_dict) {
+                lzma_probs_init(probs);
             }
             if (reset_state || reset_dict) {
-                lzma_probs_init(probs);
                 state = 0;
                 reps[0] = reps[1] = reps[2] = reps[3] = 1u;
             }
@@ -1873,12 +1946,10 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                             sym = lzma_decode_literal(&rc, probs, state,
                                                       lit_pos, prev, mb);
                             if (op >= out_cap) {
-                                size_t nc = out_cap * 2 + usize;
-                                uint8_t *no = (uint8_t *)realloc(out, nc);
-                                if (!no)
+                                if (usize > (size_t)-1 - out_cap)
                                     goto fail;
-                                out = no;
-                                out_cap = nc;
+                                if (bc_grow(&out, &out_cap, out_cap * 2 + usize) != 0)
+                                    goto fail;
                             }
                             out[op] = sym;
                             op++;
@@ -1932,13 +2003,11 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                                         if (reps[0] > op)
                                             goto fail;
                                         if (op >= out_cap) {
-                                            size_t nc = out_cap * 2 + usize;
-                                            uint8_t *no =
-                                                (uint8_t *)realloc(out, nc);
-                                            if (!no)
+                                            if (usize > (size_t)-1 - out_cap)
                                                 goto fail;
-                                            out = no;
-                                            out_cap = nc;
+                                            if (bc_grow(&out, &out_cap,
+                                                        out_cap * 2 + usize) != 0)
+                                                goto fail;
                                         }
                                         out[op] = out[op - reps[0]];
                                         op++;
@@ -1970,12 +2039,10 @@ static int bc_lzma2_decode_stream(const uint8_t *in, size_t in_len,
                             if (dist == 0 || dist > op)
                                 goto fail;
                             if (op + len > out_cap) {
-                                size_t nc = op + len + 4096;
-                                uint8_t *no = (uint8_t *)realloc(out, nc);
-                                if (!no)
+                                if (op > (size_t)-1 - len - 4096)
                                     goto fail;
-                                out = no;
-                                out_cap = nc;
+                                if (bc_grow(&out, &out_cap, op + len + 4096) != 0)
+                                    goto fail;
                             }
                             {
                                 uint32_t k;
@@ -2049,6 +2116,55 @@ out:
     return rc;
 }
 
+int benc_lzma2_encode_mem(const uint8_t *in, size_t in_len,
+                          uint8_t **out_p, size_t *out_len_p, int preset,
+                          benc_progress_fn cb, void *cb_ctx)
+{
+    uint8_t *out = NULL;
+    size_t out_cap, out_len = 0;
+    lzma_opts opts;
+    size_t extra;
+
+    if (!in || !out_p || !out_len_p)
+        return -1;
+    lzma_opts_from_level(preset, &opts);
+    if (cb)
+        cb(0, (unsigned long long)in_len, cb_ctx);
+    extra = (in_len >> 14) + 4096;
+    if (in_len > (size_t)-1 - extra)
+        return -1;
+    out_cap = in_len + extra;
+    out = (uint8_t *)malloc(out_cap);
+    if (!out)
+        return -1;
+    if (bc_lzma2_encode_stream(in, in_len, out, out_cap, &out_len, &opts,
+                               cb, cb_ctx) != 0) {
+        free(out);
+        return -1;
+    }
+    *out_p = out;
+    *out_len_p = out_len;
+    return 0;
+}
+
+int benc_lzma2_decode_mem(const uint8_t *in, size_t in_len,
+                          uint8_t **out_p, size_t *out_len_p,
+                          benc_progress_fn cb, void *cb_ctx)
+{
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+
+    if (!in || !out_p || !out_len_p)
+        return -1;
+    if (cb)
+        cb(0, (unsigned long long)in_len, cb_ctx);
+    if (bc_lzma2_decode_stream(in, in_len, &out, &out_len, cb, cb_ctx) != 0)
+        return -1;
+    *out_p = out;
+    *out_len_p = out_len;
+    return 0;
+}
+
 int benc_lzma2_decode(const char *src, const char *dst,
                       benc_progress_fn cb, void *cb_ctx)
 {
@@ -2060,9 +2176,7 @@ int benc_lzma2_decode(const char *src, const char *dst,
 
     if (bc_read_file(src, &in, &in_len) != 0)
         return -1;
-    if (cb)
-        cb(0, (unsigned long long)in_len, cb_ctx);
-    if (bc_lzma2_decode_stream(in, in_len, &out, &out_len, cb, cb_ctx) != 0)
+    if (benc_lzma2_decode_mem(in, in_len, &out, &out_len, cb, cb_ctx) != 0)
         goto out;
     if (bc_write_file(dst, out, out_len) != 0)
         goto out;

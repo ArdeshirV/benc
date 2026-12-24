@@ -1,0 +1,42 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+if(NOT TARGET benc::benc)
+    if("@BUILD_SHARED_LIBS@" STREQUAL "TRUE")
+        find_library(BENC_LIBRARY
+            NAMES benc
+            HINTS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@"
+            NO_DEFAULT_PATH
+        )
+        if(BENC_LIBRARY)
+            add_library(benc::benc SHARED IMPORTED)
+            set_target_properties(benc::benc PROPERTIES
+                IMPORTED_LOCATION "${BENC_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+            )
+        endif()
+    else()
+        find_library(BENC_LIBRARY
+            NAMES benc benc_static
+            HINTS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@"
+            NO_DEFAULT_PATH
+        )
+        if(BENC_LIBRARY)
+            add_library(benc::benc STATIC IMPORTED)
+            set_target_properties(benc::benc PROPERTIES
+                IMPORTED_LOCATION "${BENC_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@"
+                INTERFACE_COMPILE_DEFINITIONS "BENC_STATIC"
+            )
+        endif()
+    endif()
+endif()
+
+if(TARGET benc::benc)
+    set(BENC_FOUND TRUE)
+    set(BENC_LIBRARIES benc::benc)
+    set(BENC_INCLUDE_DIRS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
+else()
+    set(BENC_FOUND FALSE)
+endif()

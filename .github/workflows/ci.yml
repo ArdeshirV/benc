@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Makefile
+        run: |
+          make clean
+          make TARGET=native
+      - name: API symbol snapshot
+        run: sh tests/check_symbols.sh libbenc/dist/native/libbenc.a
+      - name: Run CLI test suite
+        run: sh tests/run_tests.sh build/native/benc
+      - name: Configure CMake (tests enabled)
+        run: cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+      - name: Build with CMake
+        run: cmake --build build-cmake -j4
+      - name: Run CTest
+        run: ctest --test-dir build-cmake --output-on-failure
+      - name: Install and build examples (C/C++)
+        run: |
+          cmake --install build-cmake --prefix "$PWD/_inst"
+          cmake -S examples -B build-examples -DCMAKE_PREFIX_PATH="$PWD/_inst"
+          cmake --build build-examples -j4
+      - name: Run examples
+        run: |
+          ./build-examples/basic_c_example
+          ./build-examples/basic_cpp_example
+          ./build-examples/mlkem_example
+          head -c 100000 /dev/urandom > /tmp/payload.bin
+          ./build-examples/stream_example e /tmp/payload.bin /tmp/payload.v8
+          ./build-examples/stream_example d /tmp/payload.v8 /tmp/payload.out
+          cmp /tmp/payload.bin /tmp/payload.out
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API tests with ASan/UBSan
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ilibbenc/include -Ilibbenc/src \
+            -Ilibbenc/vendor/mlkem-native -Ilibbenc/vendor/mlkem-native/src \
+            -Itests -o api_asan tests/api_tests.c \
+            libbenc/src/benc.c libbenc/src/benc_api.c libbenc/src/benc_crypto.c \
+            libbenc/src/benc_codecs.c libbenc/src/benc_tar.c \
+            libbenc/src/benc_mlkem.c libbenc/src/benc_mlkem_all.c \
+            libbenc/src/benc_stream.c
+      - name: Run API tests under sanitizers
+        run: ASAN_OPTIONS=detect_leaks=1 ./api_asan
+      - name: Build bounded parser fuzzer with ASan/UBSan
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ilibbenc/include -Ilibbenc/src \
+            -Ilibbenc/vendor/mlkem-native -Ilibbenc/vendor/mlkem-native/src \
+            -o fuzz_asan tests/fuzz_parser.c \
+            libbenc/src/benc.c libbenc/src/benc_api.c libbenc/src/benc_crypto.c \
+            libbenc/src/benc_codecs.c libbenc/src/benc_tar.c \
+            libbenc/src/benc_mlkem.c libbenc/src/benc_mlkem_all.c \
+            libbenc/src/benc_stream.c
+      - name: Run bounded parser fuzzer
+        run: ASAN_OPTIONS=detect_leaks=1 ./fuzz_asan 20000
+      - name: Build CLI with ASan/UBSan
+        run: |
+          cc -std=c99 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Ilibbenc/include -Ilibbenc/src \
+            -Ilibbenc/vendor/mlkem-native -Ilibbenc/vendor/mlkem-native/src \
+            -o benc_asan cli/src/main.c \
+            libbenc/src/benc.c libbenc/src/benc_api.c libbenc/src/benc_crypto.c \
+            libbenc/src/benc_codecs.c libbenc/src/benc_tar.c \
+            libbenc/src/benc_mlkem.c libbenc/src/benc_mlkem_all.c \
+            libbenc/src/benc_stream.c
+      - name: CLI streaming under ASan/UBSan
+        run: |
+          head -c 100000 /dev/urandom > /tmp/s.bin
+          ASAN_OPTIONS=detect_leaks=1 ./benc_asan encrypt --stream -q -f -p pw /tmp/s.bin /tmp/s.v8
+          ASAN_OPTIONS=detect_leaks=1 ./benc_asan decrypt --stream -q -f -p pw /tmp/s.v8 /tmp/s.out
+          cmp /tmp/s.bin /tmp/s.out
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with Makefile
+        run: |
+          make clean
+          make TARGET=native
+      - name: Run CLI test suite
+        run: sh tests/run_tests.sh build/native/benc
+      - name: Configure and build with CMake
+        run: |
+          cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+          cmake --build build-cmake -j4
+      - name: Run CTest
+        run: ctest --test-dir build-cmake --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake (MSVC)
+        run: cmake -S . -B build-cmake -DBUILD_TESTS=ON -DBUILD_CLI=ON
+      - name: Build
+        run: cmake --build build-cmake --config Release
+      - name: Run API tests
+        run: ctest --test-dir build-cmake -C Release --output-on-failure -R benc_api
+      - name: CLI smoke test (Windows)
+        shell: cmd
+        run: |
+          echo hello> in.txt
+          build-cmake\Release\benc.exe --version
+          build-cmake\Release\benc.exe encrypt -q -f -p pw in.txt out.bcb
+          build-cmake\Release\benc.exe decrypt -q -f -p pw out.bcb dec.txt
+          fc in.txt dec.txt
+          build-cmake\Release\benc.exe encrypt --stream -q -f -p pw in.txt out.v8
+          build-cmake\Release\benc.exe decrypt -q -f -p pw out.v8 dec2.txt
+          fc in.txt dec2.txt
